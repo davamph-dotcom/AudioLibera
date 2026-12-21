@@ -1,0 +1,24 @@
+AudioLibera
+Copyright (C) Davide
+
+AudioLibera è software libero: licenza GNU GPL-3.0 (file LICENSE).
+Codice originale, ispirato a progetti open source di editing audio;
+nessun codice di Audacity, AudioMass o altri editor è stato copiato.
+
+Componenti di terze parti:
+
+- jump3r 1.0.5 (de.sciss:jump3r), port Java di LAME, usato come encoder
+  MP3. Licenza GNU LGPL-2.1 (o successiva). LAME: https://lame.sourceforge.io
+  jump3r è incluso come libreria separata non modificata; il suo sorgente
+  è disponibile da Maven Central (de.sciss:jump3r:1.0.5, anche -sources).
+  Lo stub javax.sound.sampled.AudioFormat incluso in questo progetto è
+  codice originale scritto per Android, dove quella API non esiste.
+
+- AndroidX / Jetpack Compose / Material3 (Google), licenza Apache-2.0.
+- Kotlin (JetBrains), licenza Apache-2.0.
+
+Ricerca per la fase successiva (NON incluso in v1.0):
+- DeepFilterNet3 (Hendrik Schröter e collaboratori), denoise IA offline
+  48 kHz, codice e pesi dual-licensed MIT OR Apache-2.0.
+  https://github.com/Rikorose/DeepFilterNet
+- RNNoise (Xiph/Mozilla), BSD-3-Clause.

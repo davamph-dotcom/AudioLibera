@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- v1.2.5/v1.4.1: notifica lettore musicale + foreground service media.
+         FOREGROUND_SERVICE_MEDIA_PLAYBACK obbligatorio da Android 14
+         per startForeground(type=mediaPlayback); POST_NOTIFICATIONS
+         da Android 13, senza la notifica FGS resta nascosta. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- v1.4.1: registrazione in background. Senza FGS di tipo
+         microphone Android silenzia l'ingresso appena l'app va in
+         background (RECORD_AUDIO e' while-in-use). Android 14+:
+         FOREGROUND_SERVICE_MICROPHONE + RECORD_AUDIO gia' concesso
+         allo startForeground(type=microphone), avviato da foreground.
+         WAKE_LOCK: CPU sveglia a schermo spento durante la presa. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Condividi app (v1.4.2): server HTTP locale temporaneo per il QR
+         (stessa Wi-Fi/hotspot, token, 10 minuti). INTERNET serve per i
+         socket locali: AudioLibera non contatta nessun server esterno,
+         editor/registrazione/export restano offline. WRITE_EXTERNAL_STORAGE
+         solo Android 8/9 per salvare l'APK in Download; da Android 10
+         MediaStore senza permesso. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+
+    <!-- Rilevamento delle altre app della suite ("Le tue app") -->
+    <queries>
+        <package android:name="com.example.guideddebloat" />
+        <package android:name="com.davide.allthewaytransfer" />
+        <package android:name="com.davide.vocelibera" />
+        <package android:name="com.davide.trascrivilibera" />
+        <package android:name="com.davide.videolibera" />
+        <package android:name="com.davide.karaokelibera" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="AudioLibera"
+        android:largeHeap="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <!-- stopWithTask=false: uscire/swipe dai recenti NON deve
+             uccidere riproduzione, notifica e MediaSession.
+             exported=false ok: azioni notifica via PendingIntent
+             dell'app, cuffie/BT via MediaSession attiva. -->
+        <service
+            android:name=".audio.PlaybackService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <!-- Registrazione background: servizio separato dal playback
+             (si registra anche sopra una base in riproduzione).
+             stopWithTask=false: uscire/swipe dai recenti NON ferma
+             la registrazione; Pausa/Riprendi/Stop in notifica. -->
+        <service
+            android:name=".audio.RecordingService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="microphone" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboardHidden|keyboard">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Apri con / condivisione da qualsiasi app (WhatsApp .opus incluso:
+                 mime generici accettati, contenuto riconosciuto da sniffing) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="application/ogg" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="application/ogg" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="application/ogg" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
