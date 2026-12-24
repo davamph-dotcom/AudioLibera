@@ -207,6 +207,7 @@ fun AppearanceScreen(
             }
         }
         SuiteAppsCard(onMessage)
+        SuiteUpdateCard(onMessage)
         ShareAppCard(onMessage)
         InfoCard()
         LogCard(onMessage)

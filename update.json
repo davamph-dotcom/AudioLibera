@@ -1,0 +1,10 @@
+{
+  "package": "com.davide.audiolibera",
+  "versionCode": 13,
+  "versionName": "1.4.2",
+  "apkUrl": "https://github.com/davamph-dotcom/AudioLibera/releases/latest/download/AudioLibera.apk",
+  "sha256": "77248dd4a371d00f8404a560d0d4dc087552724682a206cb6191f623e104c168",
+  "sizeBytes": 11542540,
+  "changelog": "Ultima Release pubblicata: v1.4.2. La versione con Aggiornamenti OTA si installa una volta a mano; le successive arriveranno da qui dopo la pubblicazione dell'asset Release.",
+  "available": true
+}
