@@ -7,6 +7,25 @@ da Audacity/AudioMass.
 
 Package `com.davide.audiolibera`, minSdk 26, targetSdk 35.
 
+## Novità v1.4.4 — Round-trip stem VoceLibera
+
+- Uno stem sincronizzato inviato da VoceLibera Strumenti (batteria,
+  basso, altro, chitarra, pianoforte, voce, cori, base...) apre una
+  card dedicata sopra le schede: titolo, metadati, progetto
+  VoceLibera, durata/sample rate, avviso se tagli hanno cambiato la
+  durata (sincronizzazione a rischio, dichiarato).
+- Preset "Migliora strumento" con anteprima Prima/Dopo: DSP locale
+  già presente (declip solo se c'è saturazione, denoise spettrale
+  controllato max 3,5 dB saltato se non sicuro, EQ leggera per stem,
+  compressore dolce, guadagno prudente — max +3 dB sugli stem deboli
+  per non alzare gli artefatti — limiter −1 dB). Stessa durata,
+  sample rate e canali; applicabile e annullabile. Nessun modello
+  HTDemucs in app/sorgente: GPL-3.0 pulita.
+- "Rimanda a VoceLibera": WAV 16 bit allo stesso sample rate, invio
+  esplicito solo a VoceLibera con STEM_ID/STEM_LABEL/PROJECT_TOKEN,
+  titolo e metadati intatti; errore chiaro se VoceLibera manca.
+  Dettagli in CHANGELOG.md, test di logica in `tests/`.
+
 ## Novità v1.4.2 — Condividi app
 
 - Aspetto (ingranaggio in header) > Condividi AudioLibera: invia l'APK
@@ -213,10 +232,20 @@ Le app della suite si scambiano audio così (riusabile da tutte):
 - In ricezione: copiare subito l'URI in cache (il permesso temporaneo
   scade), conservare nome originale, mai perdere modifiche non salvate
   (chiedere Nuovo/Sostituisci/Annulla), file extra in libreria.
+- Stem sincronizzato VoceLibera -> AudioLibera (v1.4.4): oltre a
+  ORIGIN/TITLE viaggiano `com.davide.suite.ARTIST`/`ALBUM`/`YEAR`/
+  `TRACK`/`GENRE`/`COVER_URI` e `com.davide.suite.STEM_ID` (es.
+  `batteria`, `basso`, `voce_strumenti`), `STEM_LABEL`,
+  `PROJECT_TOKEN` (nome cartella progetto VoceLibera),
+  `RETURN_PACKAGE` (`com.davide.vocelibera`). AudioLibera rimanda lo
+  stem modificato con lo stesso contratto (`ORIGIN=AudioLibera`,
+  stessi STEM_ID/PROJECT_TOKEN/metadati, più `DURATION_MS`), WAV
+  16 bit a stessa durata/sample rate se non tagliato; durata cambiata
+  dichiarata all'utente prima dell'invio.
 
 ## Pubblicazione GitHub
 
-- Versione corrente: **1.4.3**
+- Versione corrente: **1.4.4**
 - Storico delle versioni: [CHANGELOG.md](CHANGELOG.md)
 - Licenza: [GPL-3.0](LICENSE). Chi riusa o modifica il codice deve mantenere il progetto open source secondo i termini della licenza.
 - La chiave di firma e le sue password non sono incluse: per compilare una release occorre configurare una propria firma in `keystore.properties` (file escluso da Git).

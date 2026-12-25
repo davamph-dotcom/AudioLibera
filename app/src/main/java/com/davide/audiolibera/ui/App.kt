@@ -189,6 +189,13 @@ import com.davide.audiolibera.audio.spectrumDb
 import com.davide.audiolibera.audio.writeFlac
 import com.davide.audiolibera.audio.writeMp3
 import com.davide.audiolibera.audio.writeWav
+import com.davide.audiolibera.audio.enhanceStem
+import com.davide.audiolibera.audio.isWeakStem
+import com.davide.audiolibera.StemHandoff
+import com.davide.audiolibera.SuiteContract
+import com.davide.audiolibera.stemReturnFileName
+import android.content.ActivityNotFoundException
+import android.content.ClipData
 import com.davide.audiolibera.ui.theme.AppPalette
 import com.davide.audiolibera.ui.theme.AudioLiberaTheme
 import com.davide.audiolibera.ui.theme.BackgroundStyle
@@ -441,6 +448,12 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
     var contextFrame by remember { mutableStateOf<Int?>(null) }
     var showRecord by remember { mutableStateOf(false) }
     var originLabel by remember { mutableStateOf<String?>(null) }
+    // v1.4.4: stem sincronizzato VoceLibera (round-trip). Vale solo
+    // per l'audio importato con STEM_ID: aprire altro lo azzera.
+    var stemHandoff by remember { mutableStateOf<StemHandoff?>(null) }
+    var stemOriginalFrames by remember { mutableIntStateOf(0) }
+    var stemOriginalSr by remember { mutableIntStateOf(0) }
+    fun clearStem() { stemHandoff = null; stemOriginalFrames = 0; stemOriginalSr = 0 }
     var pendingShare by remember {
         mutableStateOf<com.davide.audiolibera.IncomingShare?>(null) }
     var clipboard by remember { mutableStateOf<PcmAudio?>(null) }
@@ -617,6 +630,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
         val bg = PlaybackHub.audio
         if (incoming == null && audio == null && player.active &&
                 bg != null) {
+            clearStem()
             setAudio(bg); resetHistory(bg, "Riproduzione in corso")
             playhead = player.positionFrame
             AppState.addLog("Rientro: ripristinata riproduzione in " +
@@ -644,6 +658,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
             val orphan = withContext(Dispatchers.IO) {
                 RecordingHub.checkOrphan(ctx) }
             if (orphan != null) {
+                clearStem()
                 setAudio(orphan)
                 resetHistory(orphan, "Registrazione recuperata")
                 EditorFlags.dirty = true; projectTick++
@@ -672,6 +687,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
             RecordingHub.consumeFinished()?.let { fin ->
                 val rec = fin.audio
                 if (rec != null) {
+                    clearStem()
                     setAudio(rec); resetHistory(rec, "Registrazione")
                     EditorFlags.dirty = true; projectTick++
                     toast("Registrazione salvata: " +
@@ -699,6 +715,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                     val decoded = withContext(Dispatchers.IO) {
                         decodeAudio(ctx, uri, name) { busyProgress = it }
                     }
+                    clearStem(); originLabel = null
                     setAudio(decoded); resetHistory(decoded, "Importato"); EditorFlags.dirty = false
                     val clipPct = clipPercentOf(decoded)
                     toast("Importato ${decoded.name}: ${fmtTime(decoded.durationSec)}, " +
@@ -727,13 +744,29 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                     decodeAudio(ctx, Uri.fromFile(file), title) { busyProgress = it }
                 }
                 originLabel = share.origin
+                stemHandoff = share.stem
+                stemOriginalFrames = if (share.stem != null) decoded.frames else 0
+                stemOriginalSr = if (share.stem != null) decoded.sampleRate else 0
+                if (share.stem != null) {
+                    AppState.addLog("Stem sincronizzato caricato: " +
+                        "${share.stem.stemLabel} (${share.stem.stemId}), " +
+                        "progetto=${share.stem.projectToken ?: "(nessun token)"}, " +
+                        "${fmtTime(decoded.durationSec)}, ${decoded.sampleRate} Hz, " +
+                        "${decoded.channels} canali. Preset e rimando nella " +
+                        "card sopra le schede.")
+                    if (copied.size > 1) AppState.addLog(
+                        "Attenzione: ${copied.size} file ricevuti con uno " +
+                        "stem: il contratto stem vale per il primo, gli " +
+                        "altri vanno in Progetti.")
+                }
                 setAudio(decoded)
                 resetHistory(decoded, "Importato" +
                     (share.origin?.let { " da $it" } ?: ""))
                 EditorFlags.dirty = false
                 val clipPct = clipPercentOf(decoded)
                 toast("Importato $title ($format)" +
-                    (share.origin?.let { " da $it" } ?: "") +
+                    (share.stem?.let { " · stem sincronizzato ${it.stemLabel}" }
+                        ?: share.origin?.let { " da $it" } ?: "") +
                     if (clipPct > 0.01) ". File gia saturo: " +
                         "${"%.2f".format(clipPct)}% campioni a fondo scala: " +
                         "vedi Consigli, Ripara clipping" else "")
@@ -759,6 +792,79 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                     ".opus e il telefono non ha il codec Opus, convertila " +
                     "prima in MP3/WAV.")
             } finally { busyLabel = null; EditorFlags.busy = false }
+        }
+    }
+    // v1.4.4: rimanda lo stem modificato a VoceLibera con lo stesso
+    // contratto (ACTION_SEND esplicito audio/wav, FileProvider+grant,
+    // STEM_ID/LABEL/PROJECT_TOKEN/TITLE/meta). WAV 16 bit allo stesso
+    // sample rate/canali correnti; se tagli hanno cambiato la durata
+    // rispetto allo stem ricevuto viene dichiarato, non nascosto.
+    fun sendStemBack() {
+        val stem = stemHandoff ?: return
+        val current = audio ?: return
+        val installed = runCatching {
+            ctx.packageManager.getPackageInfo(stem.returnPackage, 0)
+        }.isSuccess
+        if (!installed) {
+            val msg = "VoceLibera non è installata su questo telefono: " +
+                "lo stem ${stem.stemLabel} NON è stato rimandato. " +
+                "Installa VoceLibera oppure esporta il WAV da Export " +
+                "e reimportalo a mano nel progetto " +
+                (stem.projectToken ?: "(senza token)") + "."
+            AppState.addLog(msg); toast(msg); return
+        }
+        val durationChanged = stemOriginalFrames > 0 &&
+            current.frames != stemOriginalFrames
+        val srChanged = stemOriginalSr > 0 &&
+            current.sampleRate != stemOriginalSr
+        if (durationChanged || srChanged) {
+            val msg = "Attenzione sincronizzazione: lo stem ricevuto era " +
+                "${fmtTime(stemOriginalFrames.toDouble() / max(1, stemOriginalSr))} " +
+                "a $stemOriginalSr Hz, ora è ${fmtTime(current.durationSec)} " +
+                "a ${current.sampleRate} Hz" +
+                (if (durationChanged) " (durata cambiata, probabilmente " +
+                    "da tagli: in VoceLibera potrebbe non allinearsi " +
+                    "più con gli altri stem)" else "") +
+                ". Rimando comunque così com'è: decidi tu in VoceLibera."
+            AppState.addLog(msg); toast(msg)
+        }
+        busyLabel = "Preparo stem per VoceLibera"; EditorFlags.busy = true
+        scope.launch {
+            try {
+                val dir = File(ctx.cacheDir, "stem-return").apply { mkdirs() }
+                val outFile = File(dir, stemReturnFileName(stem))
+                withContext(Dispatchers.IO) {
+                    outFile.outputStream().buffered().use { os ->
+                        writeWav(current, 16, true, os)
+                    }
+                }
+                val intent = stemReturnIntent(ctx, outFile, stem, current)
+                ctx.startActivity(intent)
+                AppState.addLog("Stem rimandato a VoceLibera: " +
+                    "${stem.stemLabel} (${stem.stemId}), progetto=" +
+                    "${stem.projectToken ?: "(nessun token)"}, " +
+                    "${fmtTime(current.durationSec)}, " +
+                    "${current.sampleRate} Hz, ${current.channels} canali, " +
+                    "WAV 16 bit ${outFile.name} " +
+                    "(${"%.1f".format(outFile.length() / 1024.0)} KB)" +
+                    if (durationChanged) " · DURATA DIVERSA dall'originale"
+                    else " · stessa durata dell'originale")
+                toast("Stem ${stem.stemLabel} rimandato a VoceLibera" +
+                    if (durationChanged) " (durata diversa: controlla " +
+                        "l'allineamento)" else "")
+            } catch (e: ActivityNotFoundException) {
+                val msg = "VoceLibera non risponde all'invio (non " +
+                    "installata o disattivata): stem NON rimandato. " +
+                    "Esporta il WAV da Export e reimportalo a mano."
+                AppState.addLog(msg); toast(msg)
+            } catch (e: Exception) {
+                val msg = "Rimando stem fallito: ${e.message}. " +
+                    "Lo stem modificato è ancora qui: riprova o esporta " +
+                    "il WAV da Export."
+                AppState.addLog(msg); toast(msg)
+            } finally {
+                busyLabel = null; EditorFlags.busy = false
+            }
         }
     }
     LaunchedEffect(incoming?.stamp) {
@@ -1031,6 +1137,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                         micPermission.launch(Manifest.permission.RECORD_AUDIO) }
                 },
                 onSafety = { safety ->
+                    clearStem(); originLabel = null
                     setAudio(safety); resetHistory(safety, "Traccia sicurezza")
                     EditorFlags.dirty = true; showRecord = false
                     toast("Traccia di sicurezza caricata: normalizzala a -1 dB dai Consigli")
@@ -1075,6 +1182,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                         }
                         OutlinedButton(onClick = {
                             val demo = demoAudio()
+                            clearStem(); originLabel = null
                             setAudio(demo); resetHistory(demo, "Esempio")
                             EditorFlags.dirty = true
                             toast("Esempio caricato: ha rumore, silenzi e saturazione da correggere")
@@ -1106,6 +1214,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                                             val loaded = withContext(Dispatchers.IO) {
                                                 loadProject(proj.dir) }
                                             if (loaded != null) {
+                                                clearStem(); originLabel = null
                                                 setAudio(loaded)
                                                 resetHistory(loaded, "Progetto aperto")
                                                 EditorFlags.dirty = false
@@ -1235,6 +1344,33 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                 }
                 val panel: @Composable () -> Unit = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        stemHandoff?.let { stem ->
+                            StemCard(a, stem, stemOriginalFrames, stemOriginalSr,
+                                onPreview = { label, transform ->
+                                    scope.launch(Dispatchers.Default) {
+                                        previewSelection(ctx, a, selStart, selEnd,
+                                            safetyLimiter, transform, player,
+                                            { isPlaying = it },
+                                            { info -> scope.launch(Dispatchers.Main) {
+                                                toast("Anteprima $label: $info") } })
+                                    }
+                                },
+                                onApplyPreset = {
+                                    runOp("Migliora strumento (${stem.stemLabel})") { audio ->
+                                        val res = enhanceStem(audio, stem.stemId)
+                                        res.report.notes.forEach {
+                                            AppState.addLog("Preset stem: $it") }
+                                        AppState.addLog("Preset stem applicato: " +
+                                            "picco ${"%.1f".format(res.report.peakBeforeDb)}" +
+                                            " -> ${"%.1f".format(res.report.peakAfterDb)} dB, " +
+                                            "RMS ${"%.1f".format(res.report.rmsBeforeDb)}" +
+                                            " -> ${"%.1f".format(res.report.rmsAfterDb)} dB. " +
+                                            "Annullabile con Annulla in alto.")
+                                        res.audio
+                                    }
+                                },
+                                onSendBack = { sendStemBack() })
+                        }
                         Row(Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf("Consigli", "Modifica", "Effetti", "Silenzi",
@@ -1295,7 +1431,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                                     }
                                 })
                             4 -> AnalysisPanel(a, selStart, selEnd)
-                            5 -> ExportPanel(a, lastExport,
+                            5 -> ExportPanel(a, lastExport, stemHandoff,
                                 onExported = { file, msg -> lastExport = file; toast(msg) },
                                 onBusy = { label, progress ->
                                     busyLabel = label; busyProgress = progress
@@ -1311,6 +1447,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                                     EditorFlags.busy = label != null
                                 },
                                 onOpenInEditor = { mix ->
+                                    clearStem()
                                     setAudio(mix); resetHistory(mix, "Mix allineato")
                                     EditorFlags.dirty = true; tab = 0
                                     toast("Mix aperto nell'editor")
@@ -1330,7 +1467,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                             else -> ProjectsPanel(a, projectTick,
                                 onSaved = { projectTick++; EditorFlags.dirty = false
                                     toast("Progetto salvato") },
-                                onOpen = { loaded -> setAudio(loaded); resetHistory(loaded, "Progetto aperto")
+                                onOpen = { loaded -> clearStem(); originLabel = null; setAudio(loaded); resetHistory(loaded, "Progetto aperto")
                                     EditorFlags.dirty = false; toast("Progetto aperto: ${loaded.name}") },
                                 onChanged = { projectTick++ })
                         }
@@ -1986,6 +2123,146 @@ private fun HistoryPanel(history: List<Pair<String, PcmAudio>>, histIndex: Int,
                 }
             }
         }
+    }
+}
+
+/**
+ * Intent esplicito di ritorno stem a VoceLibera (v1.4.4): ACTION_SEND
+ * audio/wav sul pacchetto di ritorno, EXTRA_STREAM da FileProvider con
+ * grant di lettura (flag + ClipData, cosi' il permesso vale anche con
+ * intent esplicito), ORIGIN=AudioLibera, STEM_ID/LABEL/PROJECT_TOKEN e
+ * metadati brano rimandati intatti.
+ */
+private fun stemReturnIntent(ctx: Context, file: File, stem: StemHandoff,
+                             a: PcmAudio): Intent {
+    val uri = FileProvider.getUriForFile(ctx,
+        "${ctx.packageName}.fileprovider", file)
+    return Intent(Intent.ACTION_SEND).apply {
+        type = "audio/wav"
+        setPackage(stem.returnPackage)
+        putExtra(Intent.EXTRA_STREAM, uri)
+        clipData = ClipData.newUri(ctx.contentResolver, file.name, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        putExtra(SuiteContract.EXTRA_ORIGIN, SuiteContract.ORIGIN_AUDIOLIBERA)
+        putExtra(SuiteContract.EXTRA_TITLE,
+            stem.meta.title?.ifBlank { null } ?: a.name)
+        putExtra(SuiteContract.EXTRA_STEM_ID, stem.stemId)
+        putExtra(SuiteContract.EXTRA_STEM_LABEL, stem.stemLabel)
+        stem.projectToken?.let {
+            putExtra(SuiteContract.EXTRA_PROJECT_TOKEN, it) }
+        putExtra(SuiteContract.EXTRA_RETURN_PACKAGE, stem.returnPackage)
+        stem.meta.artist?.let { putExtra(SuiteContract.EXTRA_ARTIST, it) }
+        stem.meta.album?.let { putExtra(SuiteContract.EXTRA_ALBUM, it) }
+        stem.meta.year?.let { putExtra(SuiteContract.EXTRA_YEAR, it) }
+        stem.meta.track?.let { putExtra(SuiteContract.EXTRA_TRACK, it) }
+        stem.meta.genre?.let { putExtra(SuiteContract.EXTRA_GENRE, it) }
+        stem.meta.coverUri?.let {
+            putExtra(SuiteContract.EXTRA_COVER_URI, it) }
+        putExtra(SuiteContract.EXTRA_DURATION_MS,
+            (a.durationSec * 1000).toLong())
+    }
+}
+
+/**
+ * Card stem sincronizzato (v1.4.4): visibile sopra le schede finche'
+ * l'audio aperto e' lo stem ricevuto da VoceLibera. Preset "Migliora
+ * strumento" con anteprima Prima/Dopo (sulla selezione se presente,
+ * come gli altri effetti; il preset si applica sempre a tutto lo stem
+ * per non rompere la sincronizzazione) e rimando a VoceLibera.
+ */
+@Composable
+private fun StemCard(a: PcmAudio, stem: StemHandoff,
+                     originalFrames: Int, originalSr: Int,
+                     onPreview: (String, (PcmAudio) -> PcmAudio) -> Unit,
+                     onApplyPreset: () -> Unit,
+                     onSendBack: () -> Unit) {
+    val analysis = remember(a) { analyze(a) }
+    val weak = isWeakStem(analysis.peakDb, analysis.rmsDb)
+    val durationChanged = originalFrames > 0 && a.frames != originalFrames
+    val srChanged = originalSr > 0 && a.sampleRate != originalSr
+    GlassCard(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.GraphicEq, null,
+                tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(8.dp))
+            Text("Stem sincronizzato da VoceLibera: ${stem.stemLabel}",
+                style = MaterialTheme.typography.titleMedium)
+        }
+        Text(buildString {
+            append(stem.meta.title?.ifBlank { null } ?: a.name)
+            stem.meta.summaryLine()?.let { append("\n$it") }
+            append("\nProgetto VoceLibera: " +
+                (stem.projectToken ?: "(nessun token: VoceLibera lo " +
+                    "riconoscerà dallo stem)"))
+            if (stem.meta.coverUri != null)
+                append(" · copertina presente, rimandata indietro")
+            append("\n${fmtTime(a.durationSec)} · ${a.sampleRate} Hz · " +
+                if (a.channels == 1) "mono" else "stereo")
+            append(" · picco ${"%.1f".format(analysis.peakDb)} dB · " +
+                "RMS ${"%.1f".format(analysis.rmsDb)} dB")
+        }, style = MaterialTheme.typography.bodyMedium)
+        if (durationChanged || srChanged) {
+            Text("⚠ Durata/sample rate diversi dallo stem ricevuto " +
+                "(${fmtTime(originalFrames.toDouble() / max(1, originalSr))} " +
+                "a $originalSr Hz): probabilmente tagli o conversioni. " +
+                "Rimandandolo così in VoceLibera potrebbe non " +
+                "allinearsi più con gli altri stem.",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium)
+        } else {
+            Text("Stessa durata e sample rate dello stem ricevuto: " +
+                "resta sincronizzato con gli altri stem. Il preset " +
+                "non cambia durata, sample rate né canali.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+        if (weak) {
+            Text("Stem debole: il preset lo alza al massimo di +3 dB " +
+                "e salta il denoise, per non rendere evidenti gli " +
+                "artefatti di separazione.",
+                style = MaterialTheme.typography.bodyMedium)
+        }
+        Text("Preset \"Migliora strumento\" (DSP locale, non IA): " +
+            "declip solo se c'è saturazione, denoise spettrale " +
+            "controllato (max 3,5 dB, saltato se non sicuro), EQ " +
+            "leggera per ${stem.stemLabel.lowercase()}, compressore " +
+            "dolce, guadagno prudente, limiter −1 dB. Applicato a " +
+            "tutto lo stem, annullabile con Annulla in alto.",
+            style = MaterialTheme.typography.bodyMedium)
+        Text("Avviso artefatti: uno stem separato può contenere " +
+            "residui degli altri strumenti o effetto acquario. Il " +
+            "preset li rende meno evidenti, non li elimina: " +
+            "confronta Prima/Dopo prima di applicare.",
+            style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(onClick = {
+                onPreview("Prima (stem originale)") { audio -> audio }
+            }, modifier = Modifier.weight(1f)) {
+                Text("▶ Prima", maxLines = 2)
+            }
+            OutlinedButton(onClick = {
+                onPreview("Dopo (Migliora strumento)") { audio ->
+                    val res = enhanceStem(audio, stem.stemId)
+                    res.report.notes.forEach {
+                        AppState.addLog("Anteprima preset stem: $it") }
+                    res.audio
+                }
+            }, modifier = Modifier.weight(1f)) {
+                Text("▶ Dopo (anteprima)", maxLines = 2)
+            }
+        }
+        Button(onClick = onApplyPreset, modifier = Modifier.fillMaxWidth()) {
+            Text("Applica \"Migliora strumento\" (annullabile)", maxLines = 2)
+        }
+        Button(onClick = onSendBack, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Filled.Share, null); Spacer(Modifier.width(6.dp))
+            Text("Rimanda a VoceLibera", maxLines = 2)
+        }
+        Text("Il rimando esporta il WAV corrente (16 bit, stesso " +
+            "sample rate) e lo invia solo a VoceLibera con stem, " +
+            "progetto e metadati: rientra nel suo progetto " +
+            "sincronizzato. Se VoceLibera non è installata te lo " +
+            "dico chiaramente e non invio niente.",
+            style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -2804,6 +3081,7 @@ private fun AnalysisPanel(a: PcmAudio, selStart: Int, selEnd: Int) {
 
 @Composable
 private fun ExportPanel(a: PcmAudio, lastExport: File?,
+                        stem: StemHandoff? = null,
                         onExported: (File, String) -> Unit,
                         onBusy: (String?, Float) -> Unit) {
     val ctx = LocalContext.current
@@ -2946,9 +3224,15 @@ private fun ExportPanel(a: PcmAudio, lastExport: File?,
                                         "$label non è installata: usa Condividi normale")
                                     return@launch
                                 }
+                                val isStemReturn = stem != null &&
+                                    pkg == stem.returnPackage
                                 val safeName = a.name.ifBlank { "AudioLibera" }
                                     .replace(Regex("[^A-Za-z0-9 _-]"), "_")
-                                val tmp = File(ctx.cacheDir, "$safeName.wav")
+                                val tmp = if (isStemReturn)
+                                    File(File(ctx.cacheDir, "stem-return")
+                                        .apply { mkdirs() },
+                                        stemReturnFileName(stem!!))
+                                else File(ctx.cacheDir, "$safeName.wav")
                                 withContext(Dispatchers.IO) {
                                     tmp.outputStream().buffered().use { os ->
                                         writeWav(a, 16, true, os)
@@ -2956,13 +3240,15 @@ private fun ExportPanel(a: PcmAudio, lastExport: File?,
                                 }
                                 val uri = FileProvider.getUriForFile(ctx,
                                     "${ctx.packageName}.fileprovider", tmp)
-                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                val intent = if (isStemReturn)
+                                    stemReturnIntent(ctx, tmp, stem!!, a)
+                                else Intent(Intent.ACTION_SEND).apply {
                                     type = "audio/wav"
                                     setPackage(pkg)
                                     putExtra(Intent.EXTRA_STREAM, uri)
-                                    putExtra(com.davide.audiolibera.SuiteContract.EXTRA_ORIGIN,
-                                        "AudioLibera")
-                                    putExtra(com.davide.audiolibera.SuiteContract.EXTRA_TITLE,
+                                    putExtra(SuiteContract.EXTRA_ORIGIN,
+                                        SuiteContract.ORIGIN_AUDIOLIBERA)
+                                    putExtra(SuiteContract.EXTRA_TITLE,
                                         a.name)
                                     if (pkg == "com.davide.videolibera") {
                                         // Ponte karaoke: apre VideoLibera
@@ -2981,7 +3267,9 @@ private fun ExportPanel(a: PcmAudio, lastExport: File?,
                             }
                         }
                     }, modifier = Modifier.weight(1f)) {
-                        Text("Invia a $label", maxLines = 2)
+                        Text(if (stem != null && pkg == stem.returnPackage)
+                                "Rimanda stem a $label" else "Invia a $label",
+                            maxLines = 2)
                     }
                 }
         }

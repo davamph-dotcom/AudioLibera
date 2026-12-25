@@ -326,6 +326,18 @@ private fun InfoCard() {
                 "token, 10 minuti, Ferma/Aggiorna). Il permesso INTERNET " +
                 "serve solo al server locale del QR: nessun server " +
                 "esterno, editor e registrazione restano offline.\n" +
+                "• Stem VoceLibera (v1.4.4): uno stem sincronizzato " +
+                "inviato da VoceLibera Strumenti (batteria, basso, " +
+                "chitarra, pianoforte, voce, cori, base...) apre una " +
+                "card dedicata con preset \"Migliora strumento\" " +
+                "(DSP locale: declip se serve, denoise controllato, " +
+                "EQ leggera, compressore dolce, guadagno prudente, " +
+                "limiter -1 dB; anteprima Prima/Dopo, annullabile) e " +
+                "pulsante Rimanda a VoceLibera: WAV allo stesso sample " +
+                "rate e durata, con stem/progetto/metadati, cosi' " +
+                "rientra sincronizzato. Se tagli hanno cambiato la " +
+                "durata viene dichiarato. Gli artefatti di separazione " +
+                "si attenuano, non spariscono.\n" +
                 "• Licenze: AudioLibera GPL-3.0; jump3r/LAME LGPL-2.1 " +
                 "(lame.sourceforge.io); Jetpack Compose/Material3 Apache-2.0; " +
                 "sorgente completa nello zip consegnato con l'APK. Sfondi Tech e " +
