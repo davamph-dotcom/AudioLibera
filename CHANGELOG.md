@@ -1,5 +1,35 @@
 # Changelog
 
+## [1.5.1] - 2026-12-31
+
+- Nuova icona launcher adattiva con l'artwork suite approvato
+  (waveform luminosa con forbici su navy glossy), a tutto campo nel
+  layer 108dp; maschere tonda/squircle/quadrata verificate.
+  L'artwork PNG resta fuori dallo snapshot sorgente come binario:
+  vedi ASSETS.md per percorso e SHA-256.
+- Solo icona: nessuna funzione, dato o permesso cambiato; stessa
+  firma e package, aggiornamento diretto sopra la v1.5.0.
+
+
+## [1.5.0] - 2026-12-31
+
+- SuiteMotion: animazioni interfaccia a molla con taratura Fluido
+  predefinita (preset Morbido/Fluido/Vivace e interruttore in
+  Aspetto, scala animazioni di sistema rispettata, pre-riscaldamento
+  anti-laggata al primo tocco).
+- Pressione a molla con respiro su pulsanti, chip, icone e righe;
+  barra delle 10 sezioni editor con indicatore a pillola che scorre
+  e si allunga (etichette intere, sezione scelta portata in vista);
+  transizione del pannello sezione ed espansione card a molla.
+- Sfondo Cerchi ridisegnato in Canvas (stato letto in fase di
+  disegno, niente blur a ogni frame) e sfondo animato in pausa
+  automatica durante riproduzione, registrazione ed elaborazione.
+- Volutamente non animati: waveform, playhead, selezione, meter e
+  transport durante riproduzione/registrazione. Nessuna funzione,
+  icona o dato cambiato; stessa firma e package, aggiornamento
+  diretto sopra la v1.4.4.
+
+
 ## [1.4.4] - 2026-12-25
 
 - Round-trip stem VoceLibera: import stem sincronizzato con extra

@@ -1,23 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Icona originale: testina Android stilizzata sopra una waveform.
-     Deve leggersi Android, mai iPhone. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <!-- antenne -->
-    <path android:strokeColor="#3DDC84" android:strokeWidth="4"
-        android:strokeLineCap="round" android:pathData="M38,26 L30,14"/>
-    <path android:strokeColor="#3DDC84" android:strokeWidth="4"
-        android:strokeLineCap="round" android:pathData="M70,26 L78,14"/>
-    <!-- testina Android -->
-    <path android:fillColor="#3DDC84"
-        android:pathData="M28,44 a26,20 0 0,1 52,0 z"/>
-    <path android:fillColor="#0B1D3A" android:pathData="M42,34 a3.2,3.2 0,1 1,0.1 0 z"/>
-    <path android:fillColor="#0B1D3A" android:pathData="M66,34 a3.2,3.2 0,1 1,0.1 0 z"/>
-    <!-- waveform -->
-    <path android:strokeColor="#FFFFFF" android:strokeWidth="5"
-        android:strokeLineCap="round"
-        android:pathData="M18,72 L18,64 M30,80 L30,56 M42,86 L42,50 M54,78 L54,58 M66,88 L66,48 M78,80 L78,56 M90,72 L90,64"/>
-    <path android:strokeColor="#4D7CFE" android:strokeWidth="3"
-        android:strokeLineCap="round" android:pathData="M12,68 L96,68"/>
-</vector>
+<!-- Primo piano adaptive icon: artwork suite approvato da Davide
+     (waveform luminosa con forbici su navy glossy), a tutto campo nel
+     layer 108dp come VideoLibera v2.4.1 / KaraokeLibera v1.4.1.
+     La maschera del launcher ritaglia solo il fondo navy esterno:
+     simbolo dentro la safe-zone (verificato con anteprima maschere
+     tonda/squircle/quadrata). -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <bitmap
+            android:gravity="fill"
+            android:src="@drawable/ic_launcher_artwork" />
+    </item>
+</layer-list>

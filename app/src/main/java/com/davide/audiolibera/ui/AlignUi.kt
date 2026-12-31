@@ -95,7 +95,7 @@ import kotlin.math.roundToInt
 @Composable
 private fun AlignCard(content: @Composable () -> Unit) {
     Card(
-        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().suiteExpand(), shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             contentColor = MaterialTheme.colorScheme.onSurface),
@@ -428,13 +428,13 @@ fun AlignPanel(current: PcmAudio, originLabel: String?,
                 (originLabel?.let { " Audio attuale arrivato da $it." } ?: ""),
                 style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Button(onClick = { basePicker.launch(arrayOf("audio/*")) },
+                SuiteButton(onClick = { basePicker.launch(arrayOf("audio/*")) },
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)) {
                     Icon(Icons.Filled.LibraryMusic, null); Spacer(Modifier.width(4.dp))
                     Text("Importa base", maxLines = 2)
                 }
-                OutlinedButton(onClick = { voicePicker.launch(arrayOf("audio/*")) },
+                SuiteOutlinedButton(onClick = { voicePicker.launch(arrayOf("audio/*")) },
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)) {
                     Icon(Icons.Filled.Mic, null); Spacer(Modifier.width(4.dp))
@@ -443,7 +443,7 @@ fun AlignPanel(current: PcmAudio, originLabel: String?,
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = {
+                SuiteOutlinedButton(onClick = {
                     val b = base
                     if (b != null) { base = voice; voice = b; analysis = null
                         rendered = null; onToast("Voce e base scambiate") }
@@ -481,14 +481,14 @@ fun AlignPanel(current: PcmAudio, originLabel: String?,
                 Row(Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(-100, -10, -1, 1, 10, 100).forEach { ms ->
-                        OutlinedButton(onClick = {
+                        SuiteOutlinedButton(onClick = {
                             push(st.copy(offsetSec = st.offsetSec + ms / 1000.0))
                         }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
                             Text("${if (ms > 0) "+" else ""}$ms ms",
                                 maxLines = 2)
                         }
                     }
-                    OutlinedButton(onClick = {
+                    SuiteOutlinedButton(onClick = {
                         if (histIndex > 0) { histIndex--; st = history[histIndex]
                             rendered = null }
                     }, enabled = histIndex > 0,
@@ -496,7 +496,7 @@ fun AlignPanel(current: PcmAudio, originLabel: String?,
                         Icon(Icons.Filled.Undo, "Annulla regolazione")
                         Text(" Annulla", maxLines = 2)
                     }
-                    OutlinedButton(onClick = {
+                    SuiteOutlinedButton(onClick = {
                         if (histIndex < history.size - 1) {
                             histIndex++; st = history[histIndex]; rendered = null }
                     }, enabled = histIndex < history.size - 1,
@@ -505,7 +505,7 @@ fun AlignPanel(current: PcmAudio, originLabel: String?,
                         Text(" Ripristina", maxLines = 2)
                     }
                 }
-                Button(onClick = {
+                SuiteButton(onClick = {
                     onBusy("Analisi allineamento locale", 0f)
                     scope.launch {
                         try {
@@ -559,14 +559,14 @@ fun AlignPanel(current: PcmAudio, originLabel: String?,
                                 Text(c.explanation,
                                     style = MaterialTheme.typography.bodySmall)
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Button(onClick = {
+                                    SuiteButton(onClick = {
                                         push(st.copy(offsetSec = c.offsetSec))
                                         onToast("Candidato ${i + 1} applicato: " +
                                             "ascolta l'anteprima in loop")
                                     }, modifier = Modifier.weight(1f)) {
                                         Text("Usa questo", maxLines = 2)
                                     }
-                                    OutlinedButton(onClick = {
+                                    SuiteOutlinedButton(onClick = {
                                         push(st.copy(offsetSec = c.offsetSec))
                                         preview(true)
                                     }, modifier = Modifier.weight(1f)) {
@@ -596,21 +596,21 @@ fun AlignPanel(current: PcmAudio, originLabel: String?,
                     onValueChangeFinished = { push(st) })
                 Row(Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(selected = st.voiceMuted,
+                    SuiteFilterChip(selected = st.voiceMuted,
                         onClick = { push(st.copy(voiceMuted = !st.voiceMuted)) },
                         label = { Text("Muta voce", maxLines = 2) })
-                    FilterChip(selected = st.baseMuted,
+                    SuiteFilterChip(selected = st.baseMuted,
                         onClick = { push(st.copy(baseMuted = !st.baseMuted)) },
                         label = { Text("Muta base", maxLines = 2) })
-                    FilterChip(selected = st.soloVoice,
+                    SuiteFilterChip(selected = st.soloVoice,
                         onClick = { push(st.copy(soloVoice = !st.soloVoice,
                             soloBase = false)) },
                         label = { Text("Solo voce", maxLines = 2) })
-                    FilterChip(selected = st.soloBase,
+                    SuiteFilterChip(selected = st.soloBase,
                         onClick = { push(st.copy(soloBase = !st.soloBase,
                             soloVoice = false)) },
                         label = { Text("Solo base", maxLines = 2) })
-                    FilterChip(selected = st.includeIntro,
+                    SuiteFilterChip(selected = st.includeIntro,
                         onClick = { push(st.copy(includeIntro = !st.includeIntro)) },
                         label = { Text("Intro base", maxLines = 2) })
                 }
@@ -622,7 +622,7 @@ fun AlignPanel(current: PcmAudio, originLabel: String?,
                     valueRange = -12f..12f,
                     onValueChangeFinished = { push(st) })
                 analysis?.let { an ->
-                    OutlinedButton(onClick = {
+                    SuiteOutlinedButton(onClick = {
                         push(st.copy(
                             stretchPercent = an.suggestedStretchPercent.toFloat()))
                         onToast("Tempo consigliato applicato: " +
@@ -641,20 +641,20 @@ fun AlignPanel(current: PcmAudio, originLabel: String?,
                     onValueChangeFinished = { push(st) })
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = { preview(true) }, modifier = Modifier.weight(1f)) {
+                    SuiteButton(onClick = { preview(true) }, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Filled.PlayArrow, null); Spacer(Modifier.width(4.dp))
                         Text("Anteprima entrata", maxLines = 2)
                     }
-                    OutlinedButton(onClick = { preview(false) },
+                    SuiteOutlinedButton(onClick = { preview(false) },
                         modifier = Modifier.weight(1f)) {
                         Text("▶ Mix intero", maxLines = 2)
                     }
-                    FilterChip(selected = loopPreview,
+                    SuiteFilterChip(selected = loopPreview,
                         onClick = { loopPreview = !loopPreview },
                         label = { Icon(Icons.Filled.Repeat, null)
                             Text("Loop", maxLines = 2) })
                 }
-                if (playing) OutlinedButton(onClick = {
+                if (playing) SuiteOutlinedButton(onClick = {
                     PlaybackHub.stop(ctx); playing = false
                 }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Filled.Stop, null); Spacer(Modifier.width(4.dp))
@@ -673,7 +673,7 @@ fun AlignPanel(current: PcmAudio, originLabel: String?,
                     Row(Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         an.voiceSectionsSec.forEach { sec ->
-                            OutlinedButton(onClick = {
+                            SuiteOutlinedButton(onClick = {
                                 if (st.sectionDeltas.none { abs(it.first - sec) < 0.1 })
                                     push(st.copy(sectionDeltas =
                                         st.sectionDeltas + (sec to 0.0)))
@@ -690,7 +690,7 @@ fun AlignPanel(current: PcmAudio, originLabel: String?,
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.weight(1f))
                             listOf(-50, -10, 10, 50).forEach { ms ->
-                                OutlinedButton(onClick = {
+                                SuiteOutlinedButton(onClick = {
                                     push(st.copy(sectionDeltas =
                                         st.sectionDeltas.map {
                                             if (abs(it.first - sec) < 0.1)
@@ -702,7 +702,7 @@ fun AlignPanel(current: PcmAudio, originLabel: String?,
                                         maxLines = 2)
                                 }
                             }
-                            OutlinedButton(onClick = {
+                            SuiteOutlinedButton(onClick = {
                                 push(st.copy(sectionDeltas =
                                     st.sectionDeltas.filter {
                                         abs(it.first - sec) >= 0.1 }))
@@ -719,12 +719,12 @@ fun AlignPanel(current: PcmAudio, originLabel: String?,
                 Text("Export mix e tracce", style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("WAV", "FLAC", "MP3").forEach { f ->
-                        FilterChip(selected = format == f, onClick = { format = f },
+                        SuiteFilterChip(selected = format == f, onClick = { format = f },
                             label = { Text(f, maxLines = 2) },
                             modifier = Modifier.weight(1f))
                     }
                 }
-                Button(onClick = {
+                SuiteButton(onClick = {
                     scope.launch {
                         onBusy("Preparo mix", 0f)
                         val r = render()
@@ -737,16 +737,16 @@ fun AlignPanel(current: PcmAudio, originLabel: String?,
                         maxLines = 2)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = { exportAudio(voice, "voce") },
+                    SuiteOutlinedButton(onClick = { exportAudio(voice, "voce") },
                         modifier = Modifier.weight(1f)) {
                         Text("Export voce", maxLines = 2)
                     }
-                    OutlinedButton(onClick = { exportAudio(b, "base") },
+                    SuiteOutlinedButton(onClick = { exportAudio(b, "base") },
                         modifier = Modifier.weight(1f)) {
                         Text("Export base", maxLines = 2)
                     }
                 }
-                OutlinedButton(onClick = {
+                SuiteOutlinedButton(onClick = {
                     scope.launch {
                         onBusy("Preparo mix", 0f)
                         val r = render(); onBusy(null, 0f)
@@ -758,13 +758,13 @@ fun AlignPanel(current: PcmAudio, originLabel: String?,
                         maxLines = 2)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = {
+                    SuiteOutlinedButton(onClick = {
                         sendSuite("com.davide.vocelibera", "VoceLibera")
                     }, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Filled.Share, null); Spacer(Modifier.width(4.dp))
                         Text("A VoceLibera", maxLines = 2)
                     }
-                    OutlinedButton(onClick = {
+                    SuiteOutlinedButton(onClick = {
                         sendSuite("com.davide.trascrivilibera", "TrascriviLibera")
                     }, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Filled.Share, null); Spacer(Modifier.width(4.dp))

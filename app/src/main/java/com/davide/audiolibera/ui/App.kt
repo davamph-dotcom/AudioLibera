@@ -215,16 +215,18 @@ import kotlin.math.sqrt
 
 // Stato condiviso shell/editor per back coerente.
 private object EditorFlags {
-    var dirty = false
-    var busy = false
-    var recording = false
-    var playing = false
+    // Stato Compose: la radice reagisce per mettere in pausa lo
+    // sfondo animato durante riproduzione/registrazione/elaborazione.
+    var dirty by mutableStateOf(false)
+    var busy by mutableStateOf(false)
+    var recording by mutableStateOf(false)
+    var playing by mutableStateOf(false)
 }
 
 @Composable
 private fun GlassCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Card(
-        modifier = modifier, shape = RoundedCornerShape(16.dp),
+        modifier = modifier.suiteExpand(), shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             contentColor = MaterialTheme.colorScheme.onSurface),
@@ -248,6 +250,10 @@ fun AudioLiberaApp(incoming: com.davide.audiolibera.IncomingShare?) {
     }.getOrDefault(ThemeMode.SISTEMA)) }
     var glassIntensity by remember { mutableFloatStateOf(prefs.getFloat("glass_intensity", 0.85f)) }
     var animated by remember { mutableStateOf(prefs.getBoolean("animated_bg", true)) }
+    var motionEnabled by remember {
+        mutableStateOf(SuiteMotionPrefs.isEnabled(ctx)) }
+    var motionStyle by remember {
+        mutableStateOf(SuiteMotionPrefs.style(ctx)) }
     var showAppearance by rememberSaveable { mutableStateOf(false) }
     var showExit by remember { mutableStateOf(false) }
 
@@ -296,20 +302,31 @@ fun AudioLiberaApp(incoming: com.davide.audiolibera.IncomingShare?) {
                 onDismissRequest = { showExit = false },
                 title = { Text("Uscire da AudioLibera?") },
                 text = { Text(warn) },
-                confirmButton = { TextButton(onClick = {
+                confirmButton = { SuiteTextButton(onClick = {
                     AppState.addLog("Uscita confermata: playing=" +
                         "${EditorFlags.playing} recording=" +
                         "${EditorFlags.recording} (servizi/notifiche " +
                         "restano se sta suonando/registrando)")
                     showExit = false; (ctx as? Activity)?.finish()
                 }) { Text("Esci") } },
-                dismissButton = { TextButton(onClick = { showExit = false }) { Text("Annulla") } },
+                dismissButton = { SuiteTextButton(onClick = { showExit = false }) { Text("Annulla") } },
             )
         }
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+        CompositionLocalProvider(
+            LocalContentColor provides MaterialTheme.colorScheme.onSurface,
+            LocalSuiteMotionEnabled provides
+                (motionEnabled && rememberSystemAnimationsEnabled()),
+            LocalSuiteMotionStyle provides motionStyle,
+        ) {
+            SuiteMotionWarmUp()
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val compact = maxHeight < 480.dp || maxWidth < 340.dp
-                AppBackground(background, dark, animate = animated && !compact)
+                // Sfondo in pausa automatica con riproduzione,
+                // registrazione o elaborazione attive: niente CPU
+                // rubata ad audio/editor (SuiteMotion).
+                AppBackground(background, dark, animate = animated &&
+                    !compact && !EditorFlags.playing &&
+                    !EditorFlags.recording && !EditorFlags.busy)
                 if (!showAppearance) Box(Modifier.fillMaxSize().background(
                     // Fix v1.1.1: nel tema vetro background è Transparent
                     // (nero alpha 0): copy(alpha) creava un velo nero 90%
@@ -334,6 +351,10 @@ fun AudioLiberaApp(incoming: com.davide.audiolibera.IncomingShare?) {
                         glassIntensity = glassIntensity,
                         onGlassIntensity = { glassIntensity = it
                             prefs.edit().putFloat("glass_intensity", it).apply() },
+                        motionEnabled = motionEnabled,
+                        onMotionEnabled = { motionEnabled = it },
+                        motionStyle = motionStyle,
+                        onMotionStyle = { motionStyle = it },
                         onBack = { showAppearance = false },
                         onMessage = { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() },
                     )
@@ -960,7 +981,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                         softWrap = false,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                OutlinedButton(onClick = { picker.launch(arrayOf("audio/*")) },
+                SuiteOutlinedButton(onClick = { picker.launch(arrayOf("audio/*")) },
                     modifier = Modifier.heightIn(min = 40.dp),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
                     Icon(Icons.Filled.FolderOpen, "Apri file audio",
@@ -969,7 +990,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                     Text("Apri", fontSize = 13.sp, lineHeight = 16.sp,
                         maxLines = 1, softWrap = false)
                 }
-                OutlinedButton(onClick = { showRecord = true },
+                SuiteOutlinedButton(onClick = { showRecord = true },
                     modifier = Modifier.heightIn(min = 40.dp),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
                     Icon(Icons.Filled.Mic, "Registra dal microfono",
@@ -983,8 +1004,13 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                         fontSize = 13.sp, lineHeight = 16.sp,
                         maxLines = 1, softWrap = false)
                 }
+                val gearInteraction = remember {
+                    androidx.compose.foundation.interaction
+                        .MutableInteractionSource() }
                 Surface(onClick = onOpenAppearance,
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(40.dp)
+                        .suitePressScale(gearInteraction, small = true),
+                    interactionSource = gearInteraction,
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -999,7 +1025,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
             // (nascosti nello stato vuoto: niente pulsanti disabilitati confusi)
             if (a != null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = { undo() }, enabled = histIndex > 0,
+                SuiteButton(onClick = { undo() }, enabled = histIndex > 0,
                     modifier = Modifier.weight(1f).heightIn(min = 40.dp),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
                     Icon(Icons.Filled.Undo, null, modifier = Modifier.size(18.dp))
@@ -1008,7 +1034,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                          else "Annulla", fontSize = 13.sp, lineHeight = 16.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Button(onClick = { redo() }, enabled = histIndex < history.size - 1,
+                SuiteButton(onClick = { redo() }, enabled = histIndex < history.size - 1,
                     modifier = Modifier.weight(1f).heightIn(min = 40.dp),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
                     Icon(Icons.Filled.Redo, null, modifier = Modifier.size(18.dp))
@@ -1024,17 +1050,17 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Confronta:", style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.align(Alignment.CenterVertically))
-                    OutlinedButton(onClick = { playAB(true) },
+                    SuiteOutlinedButton(onClick = { playAB(true) },
                         modifier = Modifier.heightIn(min = 36.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                         Text("▶ Prima", fontSize = 13.sp, maxLines = 1)
                     }
-                    OutlinedButton(onClick = { playAB(false) },
+                    SuiteOutlinedButton(onClick = { playAB(false) },
                         modifier = Modifier.heightIn(min = 36.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                         Text("▶ Dopo", fontSize = 13.sp, maxLines = 1)
                     }
-                    FilterChip(selected = safetyLimiter,
+                    SuiteFilterChip(selected = safetyLimiter,
                         onClick = { safetyLimiter = !safetyLimiter },
                         label = { Text("Limiter sicurezza -1 dB",
                             maxLines = 2) })
@@ -1050,7 +1076,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                     LinearProgressIndicator(
                         progress = { busyProgress.coerceIn(0f, 1f) },
                         modifier = Modifier.fillMaxWidth())
-                    OutlinedButton(onClick = {
+                    SuiteOutlinedButton(onClick = {
                         busyJob?.cancel(); busyLabel = null; EditorFlags.busy = false
                         toast("Operazione annullata")
                     }) { Text("Annulla operazione", maxLines = 2) }
@@ -1064,7 +1090,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                         "salvate. Come vuoi procedere con l'audio condiviso" +
                         (share.origin?.let { " da $it" } ?: "") + "?") },
                     confirmButton = {
-                        TextButton(onClick = {
+                        SuiteTextButton(onClick = {
                             val current = audio
                             pendingShare = null
                             if (current != null) scope.launch(Dispatchers.IO) {
@@ -1077,10 +1103,10 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                     },
                     dismissButton = {
                         Row {
-                            TextButton(onClick = {
+                            SuiteTextButton(onClick = {
                                 pendingShare = null; importShare(share)
                             }) { Text("Sostituisci") }
-                            TextButton(onClick = { pendingShare = null }) {
+                            SuiteTextButton(onClick = { pendingShare = null }) {
                                 Text("Annulla")
                             }
                         }
@@ -1153,7 +1179,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
             )
                     },
                     confirmButton = {
-                        TextButton(onClick = { showRecord = false }) {
+                        SuiteTextButton(onClick = { showRecord = false }) {
                             Text(if (isRecording)
                                 "Chiudi (continua in background)"
                                 else "Chiudi") }
@@ -1170,17 +1196,17 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                             "microfono, oppure prova con l'esempio. Tutto resta sul " +
                             "telefono, offline e gratuito.",
                             style = MaterialTheme.typography.bodyMedium)
-                        Button(onClick = { picker.launch(arrayOf("audio/*")) },
+                        SuiteButton(onClick = { picker.launch(arrayOf("audio/*")) },
                             modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Filled.FolderOpen, null); Spacer(Modifier.width(6.dp))
                             Text("Importa un file audio", maxLines = 2)
                         }
-                        Button(onClick = { showRecord = true },
+                        SuiteButton(onClick = { showRecord = true },
                             modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Filled.Mic, null); Spacer(Modifier.width(6.dp))
                             Text("Registra dal microfono", maxLines = 2)
                         }
-                        OutlinedButton(onClick = {
+                        SuiteOutlinedButton(onClick = {
                             val demo = demoAudio()
                             clearStem(); originLabel = null
                             setAudio(demo); resetHistory(demo, "Esempio")
@@ -1209,7 +1235,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                                             "${proj.sampleRate} Hz",
                                             style = MaterialTheme.typography.bodySmall)
                                     }
-                                    Button(onClick = {
+                                    SuiteButton(onClick = {
                                         scope.launch {
                                             val loaded = withContext(Dispatchers.IO) {
                                                 loadProject(proj.dir) }
@@ -1243,12 +1269,12 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            FilterChip(selected = waveMode == WaveMode.CURSORE,
+                            SuiteFilterChip(selected = waveMode == WaveMode.CURSORE,
                                 onClick = { waveMode = WaveMode.CURSORE },
                                 label = { Icon(Icons.Filled.TouchApp, null)
                                     Spacer(Modifier.width(4.dp))
                                     Text("Cursore", maxLines = 2) })
-                            FilterChip(selected = waveMode == WaveMode.SELEZIONE,
+                            SuiteFilterChip(selected = waveMode == WaveMode.SELEZIONE,
                                 onClick = { waveMode = WaveMode.SELEZIONE },
                                 label = { Icon(Icons.Filled.SelectAll, null)
                                     Spacer(Modifier.width(4.dp))
@@ -1297,12 +1323,12 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                             verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Zoom:", style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.align(Alignment.CenterVertically))
-                            OutlinedButton(onClick = {
+                            SuiteOutlinedButton(onClick = {
                                 viewFrames = min(a.frames, viewFrames * 2)
                                 viewStart = viewStart.coerceIn(0, max(0, a.frames - viewFrames))
                             }) { Icon(Icons.Filled.ZoomOut, null)
                                 Text(" −", maxLines = 2) }
-                            OutlinedButton(onClick = {
+                            SuiteOutlinedButton(onClick = {
                                 viewFrames = max(a.sampleRate / 20, viewFrames / 2)
                                 viewStart = (playhead - viewFrames / 2)
                                     .coerceIn(0, max(0, a.frames - viewFrames))
@@ -1313,19 +1339,19 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                         }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(onClick = {
+                            SuiteOutlinedButton(onClick = {
                                 viewStart = 0; viewFrames = max(1, a.frames)
                             }) {
                                 Text("Zoom tutto", maxLines = 2)
                             }
-                            OutlinedButton(onClick = {
+                            SuiteOutlinedButton(onClick = {
                                 if (selEnd > selStart) {
                                     viewStart = selStart; viewFrames = selEnd - selStart
                                 }
                             }, enabled = selEnd > selStart) {
                                 Text("Zoom selezione", maxLines = 2)
                             }
-                            OutlinedButton(onClick = {
+                            SuiteOutlinedButton(onClick = {
                                 selStart = 0; selEnd = a.frames
                             }) {
                                 Text("Seleziona tutto", maxLines = 2)
@@ -1371,15 +1397,20 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                                 },
                                 onSendBack = { sendStemBack() })
                         }
-                        Row(Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("Consigli", "Modifica", "Effetti", "Silenzi",
-                                "Analisi", "Export", "Cronologia", "Progetti",
-                                "Allinea base e voce", "Strumenti").forEachIndexed { i, label ->
-                                FilterChip(selected = tab == i, onClick = { tab = i },
-                                    label = { Text(label, maxLines = 2) })
-                            }
-                        }
+                        // SuiteMotion: indicatore a pillola che scorre
+                        // tra le 10 sezioni (etichette intere, riga
+                        // scorrevole portata in vista da sola).
+                        SuiteChipTabBar(
+                            labels = listOf("Consigli", "Modifica", "Effetti",
+                                "Silenzi", "Analisi", "Export", "Cronologia",
+                                "Progetti", "Allinea base e voce", "Strumenti"),
+                            selectedIndex = tab,
+                            onSelect = { tab = it },
+                        )
+                        // Transizione solo del pannello sezione:
+                        // waveform, playhead e transport fuori, mai
+                        // animati durante riproduzione/registrazione.
+                        SuiteScreenTransition(screenKey = tab, fillSize = false) {
                         when (tab) {
                             0 -> ConsigliPanel(a, selStart, selEnd, originLabel,
                                 onOp = { label, block -> runOp(label, block) },
@@ -1471,6 +1502,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                                     EditorFlags.dirty = false; toast("Progetto aperto: ${loaded.name}") },
                                 onChanged = { projectTick++ })
                         }
+                        }
                     }
                 }
                 if (wide) {
@@ -1513,11 +1545,11 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                         verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            IconButton(onClick = { seekTo(0) },
+                            SuiteIconButton(onClick = { seekTo(0) },
                                 modifier = Modifier.size(40.dp)) {
                                 Icon(Icons.Filled.SkipPrevious, "Vai a inizio",
                                     modifier = Modifier.size(20.dp)) }
-                            Button(onClick = { togglePlay() }, modifier = Modifier.heightIn(min = 40.dp),
+                            SuiteButton(onClick = { togglePlay() }, modifier = Modifier.heightIn(min = 40.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
                                 Icon(if (isPlaying) Icons.Filled.Pause
                                      else Icons.Filled.PlayArrow, null,
@@ -1528,7 +1560,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                                             else -> "Play" },
                                     fontSize = 14.sp, maxLines = 1, softWrap = false)
                             }
-                            OutlinedButton(onClick = {
+                            SuiteOutlinedButton(onClick = {
                                 PlaybackHub.stop(ctx); isPlaying = false
                                 seekTo(selStart)
                             }, modifier = Modifier.heightIn(min = 40.dp),
@@ -1537,7 +1569,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                                     modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(3.dp))
                                 Text("Stop", fontSize = 13.sp, maxLines = 1, softWrap = false) }
-                            IconButton(onClick = { seekTo(a.frames) },
+                            SuiteIconButton(onClick = { seekTo(a.frames) },
                                 modifier = Modifier.size(40.dp)) {
                                 Icon(Icons.Filled.SkipNext, "Vai a fine",
                                     modifier = Modifier.size(20.dp)) }
@@ -1559,7 +1591,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                                     .copy(fontSize = 13.sp),
                                 modifier = Modifier.width(104.dp).heightIn(min = 44.dp),
                                 singleLine = true)
-                            Button(onClick = {
+                            SuiteButton(onClick = {
                                 val sec = gotoText.toDoubleOrNull()
                                 if (sec != null) seekTo((sec * a.sampleRate).roundToInt())
                             }, modifier = Modifier.heightIn(min = 40.dp)
@@ -1569,23 +1601,23 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                         }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            OutlinedButton(onClick = { playRange(selStart, selEnd, loopSel) },
+                            SuiteOutlinedButton(onClick = { playRange(selStart, selEnd, loopSel) },
                                 enabled = selEnd > selStart,
                                 modifier = Modifier.heightIn(min = 40.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
                                 Text("▶ Selezione", fontSize = 12.sp, maxLines = 1, softWrap = false) }
-                            FilterChip(selected = loopSel, onClick = { loopSel = !loopSel; PlaybackHub.setLoop(loopSel) },
+                            SuiteFilterChip(selected = loopSel, onClick = { loopSel = !loopSel; PlaybackHub.setLoop(loopSel) },
                                 modifier = Modifier.heightIn(min = 40.dp),
                                 label = { Icon(Icons.Filled.Repeat, null,
                                         modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(2.dp))
                                     Text("Loop", fontSize = 12.sp, maxLines = 1, softWrap = false) })
-                            OutlinedButton(onClick = { seekTo(selStart) },
+                            SuiteOutlinedButton(onClick = { seekTo(selStart) },
                                 enabled = selEnd > selStart,
                                 modifier = Modifier.heightIn(min = 40.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
                                 Text("Inizio sel.", fontSize = 12.sp, maxLines = 1, softWrap = false) }
-                            OutlinedButton(onClick = { seekTo(selEnd) },
+                            SuiteOutlinedButton(onClick = { seekTo(selEnd) },
                                 enabled = selEnd > selStart,
                                 modifier = Modifier.heightIn(min = 40.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
@@ -1693,7 +1725,7 @@ private fun SelectionFields(a: PcmAudio, selStart: Int, selEnd: Int, playhead: I
             OutlinedTextField(endMs, { endMs = it.filter { c -> c.isDigit() } },
                 label = { Text("Fine ms") }, modifier = Modifier.width(130.dp),
                 singleLine = true)
-            Button(onClick = {
+            SuiteButton(onClick = {
                 val s = ((startMs.toLongOrNull() ?: 0) * a.sampleRate / 1000).toInt()
                 val e = ((endMs.toLongOrNull() ?: 0) * a.sampleRate / 1000).toInt()
                 onChange(s.coerceIn(0, a.frames), e.coerceIn(0, a.frames))
@@ -1701,10 +1733,10 @@ private fun SelectionFields(a: PcmAudio, selStart: Int, selEnd: Int, playhead: I
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = { onChange(playhead, max(playhead, selEnd)) }) {
+            SuiteOutlinedButton(onClick = { onChange(playhead, max(playhead, selEnd)) }) {
                 Text("Inizio = cursore", maxLines = 2)
             }
-            OutlinedButton(onClick = { onChange(min(selStart, playhead), playhead) }) {
+            SuiteOutlinedButton(onClick = { onChange(min(selStart, playhead), playhead) }) {
                 Text("Fine = cursore", maxLines = 2)
             }
         }
@@ -1827,11 +1859,11 @@ private fun RecordButton(isRecording: Boolean, recorder: MicRecorder, recTick: I
     Column(modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Ingresso audio", style = MaterialTheme.typography.titleMedium)
-        FilterChip(selected = deviceId == null, onClick = { deviceId = null },
+        SuiteFilterChip(selected = deviceId == null, onClick = { deviceId = null },
             label = { Text("Automatico (sistema)", maxLines = 2) },
             modifier = Modifier.fillMaxWidth())
         devices.forEach { d ->
-            FilterChip(selected = deviceId == d.id, onClick = { deviceId = d.id },
+            SuiteFilterChip(selected = deviceId == d.id, onClick = { deviceId = d.id },
                 label = { Text("${d.typeLabel}: ${d.name} · ${d.maxChannels} canali" +
                     if (d.sampleRates.isNotEmpty())
                         " · ${d.sampleRates.joinToString("/") { "${it / 1000}k" }}" else "",
@@ -1856,19 +1888,19 @@ private fun RecordButton(isRecording: Boolean, recorder: MicRecorder, recTick: I
         if (!maxQuality) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(16000, 44100, 48000).forEach { rate ->
-                    FilterChip(selected = sr == rate, onClick = { sr = rate },
+                    SuiteFilterChip(selected = sr == rate, onClick = { sr = rate },
                         label = { Text("${rate / 1000}k", maxLines = 2) })
                 }
-                FilterChip(selected = channels == 1, onClick = { channels = 1 },
+                SuiteFilterChip(selected = channels == 1, onClick = { channels = 1 },
                     label = { Text("Mono", maxLines = 2) })
-                FilterChip(selected = channels == 2, onClick = { channels = 2 },
+                SuiteFilterChip(selected = channels == 2, onClick = { channels = 2 },
                     label = { Text("Stereo", maxLines = 2) })
             }
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = channels == 1, onClick = { channels = 1 },
+                SuiteFilterChip(selected = channels == 1, onClick = { channels = 1 },
                     label = { Text("Mono", maxLines = 2) })
-                FilterChip(selected = channels == 2, onClick = { channels = 2 },
+                SuiteFilterChip(selected = channels == 2, onClick = { channels = 2 },
                     label = { Text("Stereo se il mic lo supporta",
                         maxLines = 2) })
             }
@@ -1878,7 +1910,7 @@ private fun RecordButton(isRecording: Boolean, recorder: MicRecorder, recTick: I
             listOf(GainMode.CONSIGLIATA to "Consigliata",
                    GainMode.MANUALE to "Manuale",
                    GainMode.AUTOMATICO to "Automatico").forEach { (mode, label) ->
-                FilterChip(selected = gainMode == mode,
+                SuiteFilterChip(selected = gainMode == mode,
                     onClick = { gainMode = mode },
                     label = { Text(label, maxLines = 2) })
             }
@@ -1922,7 +1954,7 @@ private fun RecordButton(isRecording: Boolean, recorder: MicRecorder, recTick: I
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("Soglia:")
                 listOf(-1f, -3f, -6f).forEach { th ->
-                    FilterChip(selected = peakThreshold == th,
+                    SuiteFilterChip(selected = peakThreshold == th,
                         onClick = { peakThreshold = th },
                         label = { Text("${th.toInt()} dB", maxLines = 2) })
                 }
@@ -1960,7 +1992,7 @@ private fun RecordButton(isRecording: Boolean, recorder: MicRecorder, recTick: I
                     "${recorder.clippedSamples}",
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.titleMedium)
-                OutlinedButton(onClick = { recorder.resetClip() }) {
+                SuiteOutlinedButton(onClick = { recorder.resetClip() }) {
                     Text("Reset indicatore CLIP", maxLines = 2)
                 }
             }
@@ -1999,7 +2031,7 @@ private fun RecordButton(isRecording: Boolean, recorder: MicRecorder, recTick: I
                 "In pausa il microfono e' davvero fermo.",
                 style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(
+                SuiteOutlinedButton(
                     onClick = { if (isPaused) onResume() else onPause() },
                     enabled = !isStopping,
                     modifier = Modifier.weight(1f)) {
@@ -2009,7 +2041,7 @@ private fun RecordButton(isRecording: Boolean, recorder: MicRecorder, recTick: I
                     Text(if (isPaused) "Riprendi" else "Pausa",
                         maxLines = 2)
                 }
-                Button(onClick = { onStop() }, enabled = !isStopping,
+                SuiteButton(onClick = { onStop() }, enabled = !isStopping,
                     modifier = Modifier.weight(1f)) {
                     Icon(Icons.Filled.Stop, null); Spacer(Modifier.width(6.dp))
                     Text("Stop e salva", maxLines = 2)
@@ -2017,14 +2049,14 @@ private fun RecordButton(isRecording: Boolean, recorder: MicRecorder, recTick: I
             }
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(onClick = {
+                SuiteOutlinedButton(onClick = {
                     if (monitoring) { recorder.stopMonitor(); monitoring = false }
                     else onStart(config(), true).also { monitoring = recorder.monitoring }
                 }, modifier = Modifier.weight(1f)) {
                     Text(if (monitoring) "Ferma prova livello" else "Prova livello",
                         maxLines = 2)
                 }
-                Button(onClick = {
+                SuiteButton(onClick = {
                     if (monitoring) { recorder.stopMonitor(); monitoring = false }
                     onStart(config(), false)
                 }, modifier = Modifier.weight(1f)) {
@@ -2033,7 +2065,7 @@ private fun RecordButton(isRecording: Boolean, recorder: MicRecorder, recTick: I
                 }
             }
             if (recorder.hasSafetyTrack) {
-                OutlinedButton(onClick = {
+                SuiteOutlinedButton(onClick = {
                     recorder.safetyAudio("Registrazione (sicurezza -12 dB)")
                         ?.let(onSafety)
                 }, modifier = Modifier.fillMaxWidth()) {
@@ -2060,17 +2092,17 @@ private fun StepperRow(label: String, valueText: String,
         Text(label, style = MaterialTheme.typography.bodyMedium)
         Row(verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onMinus, enabled = minusEnabled,
+            SuiteOutlinedButton(onClick = onMinus, enabled = minusEnabled,
                 modifier = Modifier.weight(1f)) {
                 Text("−", fontSize = 20.sp, maxLines = 1)
             }
             Text(valueText, style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1.4f), maxLines = 2)
-            OutlinedButton(onClick = onPlus, enabled = plusEnabled,
+            SuiteOutlinedButton(onClick = onPlus, enabled = plusEnabled,
                 modifier = Modifier.weight(1f)) {
                 Text("+", fontSize = 20.sp, maxLines = 1)
             }
-            OutlinedButton(onClick = onReset,
+            SuiteOutlinedButton(onClick = onReset,
                 modifier = Modifier.weight(1.2f)) {
                 Text("Reset", maxLines = 1, softWrap = false)
             }
@@ -2107,7 +2139,7 @@ private fun HistoryPanel(history: List<Pair<String, PcmAudio>>, histIndex: Int,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
                     modifier = Modifier.weight(1f))
-                if (!current) OutlinedButton(onClick = { onJump(i) }) {
+                if (!current) SuiteOutlinedButton(onClick = { onJump(i) }) {
                     Text(if (i < histIndex) "Torna qui" else "Vai qui",
                         maxLines = 2)
                 }
@@ -2115,10 +2147,10 @@ private fun HistoryPanel(history: List<Pair<String, PcmAudio>>, histIndex: Int,
         }
         if (histIndex > 0) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Button(onClick = { onAB(true) }, modifier = Modifier.weight(1f)) {
+                SuiteButton(onClick = { onAB(true) }, modifier = Modifier.weight(1f)) {
                     Text("▶ Prima", maxLines = 2)
                 }
-                Button(onClick = { onAB(false) }, modifier = Modifier.weight(1f)) {
+                SuiteButton(onClick = { onAB(false) }, modifier = Modifier.weight(1f)) {
                     Text("▶ Dopo", maxLines = 2)
                 }
             }
@@ -2234,12 +2266,12 @@ private fun StemCard(a: PcmAudio, stem: StemHandoff,
             "confronta Prima/Dopo prima di applicare.",
             style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 onPreview("Prima (stem originale)") { audio -> audio }
             }, modifier = Modifier.weight(1f)) {
                 Text("▶ Prima", maxLines = 2)
             }
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 onPreview("Dopo (Migliora strumento)") { audio ->
                     val res = enhanceStem(audio, stem.stemId)
                     res.report.notes.forEach {
@@ -2250,10 +2282,10 @@ private fun StemCard(a: PcmAudio, stem: StemHandoff,
                 Text("▶ Dopo (anteprima)", maxLines = 2)
             }
         }
-        Button(onClick = onApplyPreset, modifier = Modifier.fillMaxWidth()) {
+        SuiteButton(onClick = onApplyPreset, modifier = Modifier.fillMaxWidth()) {
             Text("Applica \"Migliora strumento\" (annullabile)", maxLines = 2)
         }
-        Button(onClick = onSendBack, modifier = Modifier.fillMaxWidth()) {
+        SuiteButton(onClick = onSendBack, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Filled.Share, null); Spacer(Modifier.width(6.dp))
             Text("Rimanda a VoceLibera", maxLines = 2)
         }
@@ -2311,7 +2343,7 @@ private fun ConsigliPanel(a: PcmAudio, selStart: Int, selEnd: Int,
                 "La riparazione ricostruisce le cime e il limiter di sicurezza " +
                 "riporta il picco a −1 dB, così non distorce più.",
                 color = MaterialTheme.colorScheme.error)
-            Button(onClick = {
+            SuiteButton(onClick = {
                 onOp("Ripara clipping (consigliato)") { audio ->
                     safetyLimit(applyAll(audio) { seg ->
                         declipChannel(seg, 0.999f, 0.8f).first
@@ -2330,7 +2362,7 @@ private fun ConsigliPanel(a: PcmAudio, selStart: Int, selEnd: Int,
         if (analysis.peakDb < -12) {
             Text("Registrazione bassa (picco ${"%.1f".format(analysis.peakDb)} dB): " +
                 "normalizzare a −1 dB la porta al volume giusto senza saturare.")
-            Button(onClick = {
+            SuiteButton(onClick = {
                 onOp("Normalizza −1 dB (consigliato)") { normalizePeak(it, -1.0) }
             }, modifier = Modifier.fillMaxWidth()) {
                 Text("Normalizza a −1 dB", maxLines = 2)
@@ -2339,7 +2371,7 @@ private fun ConsigliPanel(a: PcmAudio, selStart: Int, selEnd: Int,
         if (kotlin.math.abs(analysis.dcOffset) > 0.005) {
             Text("C'è un offset DC (${"%.3f".format(analysis.dcOffset)}): sposta l'onda " +
                 "e ruba headroom. Rimuovilo prima di altri effetti.")
-            Button(onClick = {
+            SuiteButton(onClick = {
                 onOp("Rimuovi DC (consigliato)") { removeDc(it) }
             }, modifier = Modifier.fillMaxWidth()) {
                 Text("Rimuovi offset DC", maxLines = 2)
@@ -2350,7 +2382,7 @@ private fun ConsigliPanel(a: PcmAudio, selStart: Int, selEnd: Int,
                 "seleziona un tratto di solo rumore (pausa) e usa la riduzione rumore " +
                 "in Silenzi con i valori Consigliati (8 dB). Non esagerare: oltre " +
                 "12 dB la voce diventa metallica, soprattutto sulla musica.")
-            OutlinedButton(onClick = { onGoTab(3) }, modifier = Modifier.fillMaxWidth()) {
+            SuiteOutlinedButton(onClick = { onGoTab(3) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Vai a Silenzi: riduzione rumore", maxLines = 2)
             }
         }
@@ -2360,12 +2392,12 @@ private fun ConsigliPanel(a: PcmAudio, selStart: Int, selEnd: Int,
                 "${fmtTime(first.startFrame.toDouble() / a.sampleRate)}). " +
                 "Puoi accorciarli senza tagliare le parole.")
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(onClick = {
+                SuiteOutlinedButton(onClick = {
                     onSeekSelect(first.startFrame, first.endFrame)
                 }, modifier = Modifier.weight(1f)) {
                     Text("Mostra il primo", maxLines = 2)
                 }
-                Button(onClick = {
+                SuiteButton(onClick = {
                     onOp("Accorcia silenzi (consigliato)") { audio ->
                         val zones = detectSilences(audio, -45.0, 0.4)
                         val margin = (0.150 * audio.sampleRate).roundToInt()
@@ -2385,7 +2417,7 @@ private fun ConsigliPanel(a: PcmAudio, selStart: Int, selEnd: Int,
             }
         }
         Text("Per la voce: il passa-alto 80 Hz toglie rimbombi senza toccare la voce.")
-        OutlinedButton(onClick = {
+        SuiteOutlinedButton(onClick = {
             onOp("Passa-alto 80 Hz (consigliato)") { audio ->
                 applyAll(audio) { seg -> highPass(audio.sampleRate, 80.0).process(seg) }
             }
@@ -2401,7 +2433,7 @@ private fun ConsigliPanel(a: PcmAudio, selStart: Int, selEnd: Int,
                 "Evita mix oltre 45%: le parole si impastano; feedback eco " +
                 "oltre 65% accumula e distorce.")
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Button(onClick = {
+                SuiteButton(onClick = {
                     onOp("Riverbero Voce calda (consigliato)") { audio ->
                         applyReverb(audio, selStart, selEnd, 0.35, 1.2, 0.16,
                             0.65, 10.0, true)
@@ -2409,7 +2441,7 @@ private fun ConsigliPanel(a: PcmAudio, selStart: Int, selEnd: Int,
                 }, modifier = Modifier.weight(1f)) {
                     Text("Voce calda", maxLines = 2)
                 }
-                Button(onClick = {
+                SuiteButton(onClick = {
                     onOp("Riverbero Karaoke (consigliato)") { audio ->
                         applyReverb(audio, selStart, selEnd, 0.50, 1.6, 0.28,
                             0.50, 20.0, true)
@@ -2417,7 +2449,7 @@ private fun ConsigliPanel(a: PcmAudio, selStart: Int, selEnd: Int,
                 }, modifier = Modifier.weight(1f)) {
                     Text("Karaoke", maxLines = 2)
                 }
-                OutlinedButton(onClick = {
+                SuiteOutlinedButton(onClick = {
                     onOp("Eco voce (consigliato)") { audio ->
                         applyDelay(audio, selStart, selEnd, 280.0, 0.32, 0.22,
                             4500.0, true)
@@ -2445,29 +2477,29 @@ private fun EditPanel(a: PcmAudio, selStart: Int, selEnd: Int, hasClipboard: Boo
     GlassCard(Modifier.fillMaxWidth()) {
         Text("Modifica fine", style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = onCut, enabled = hasSel, modifier = Modifier.weight(1f)) {
+            SuiteOutlinedButton(onClick = onCut, enabled = hasSel, modifier = Modifier.weight(1f)) {
                 Icon(Icons.Filled.ContentCut, null); Text("Taglia", maxLines = 2)
             }
-            OutlinedButton(onClick = onCopy, enabled = hasSel, modifier = Modifier.weight(1f)) {
+            SuiteOutlinedButton(onClick = onCopy, enabled = hasSel, modifier = Modifier.weight(1f)) {
                 Icon(Icons.Filled.ContentCopy, null); Text("Copia", maxLines = 2)
             }
-            OutlinedButton(onClick = onPaste, enabled = hasClipboard,
+            SuiteOutlinedButton(onClick = onPaste, enabled = hasClipboard,
                 modifier = Modifier.weight(1f)) {
                 Icon(Icons.Filled.ContentPaste, null); Text("Incolla", maxLines = 2)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 onOp("Elimina selezione") { deleteRange(it, selStart, selEnd) }
             }, enabled = hasSel, modifier = Modifier.weight(1f)) {
                 Icon(Icons.Filled.Delete, null); Text("Elimina", maxLines = 2)
             }
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 onOp("Ritaglia a selezione") { sliceAudio(it, selStart, selEnd) }
             }, enabled = hasSel, modifier = Modifier.weight(1f)) {
                 Text("Ritaglia", maxLines = 2)
             }
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 onOp("Silenzia selezione") {
                     applyRange(it, selStart, selEnd) { seg -> FloatArray(seg.size) }
                 }
@@ -2477,7 +2509,7 @@ private fun EditPanel(a: PcmAudio, selStart: Int, selEnd: Int, hasClipboard: Boo
         }
         SliderRow("Inserisci silenzio al cursore/inizio selezione", silenceSec, 0.1f..10f,
             { "%.1f s".format(it) }) { silenceSec = it }
-        OutlinedButton(onClick = {
+        SuiteOutlinedButton(onClick = {
             onOp("Inserisci silenzio") { audio ->
                 val frames = (silenceSec * audio.sampleRate).roundToInt()
                 insertAudio(audio, selStart,
@@ -2490,17 +2522,17 @@ private fun EditPanel(a: PcmAudio, selStart: Int, selEnd: Int, hasClipboard: Boo
         Text("Curve fade", style = MaterialTheme.typography.bodyMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("Lineare", "Coseno", "Esponenziale").forEachIndexed { i, label ->
-                FilterChip(selected = fadeCurve == i, onClick = { fadeCurve = i },
+                SuiteFilterChip(selected = fadeCurve == i, onClick = { fadeCurve = i },
                     label = { Text(label, maxLines = 2) })
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 onOp("Fade in selezione") { fadeRange(it, selStart, selEnd, true, fadeCurve) }
             }, enabled = hasSel, modifier = Modifier.weight(1f)) {
                 Text("Fade in", maxLines = 2)
             }
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 onOp("Fade out selezione") { fadeRange(it, selStart, selEnd, false, fadeCurve) }
             }, enabled = hasSel, modifier = Modifier.weight(1f)) {
                 Text("Fade out", maxLines = 2)
@@ -2508,7 +2540,7 @@ private fun EditPanel(a: PcmAudio, selStart: Int, selEnd: Int, hasClipboard: Boo
         }
         SliderRow("Guadagno", gainDb, -24f..24f, { "%.1f dB".format(it) }) { gainDb = it }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 val g = dbToLin(gainDb.toDouble()).toFloat()
                 onOp("Guadagno selezione") {
                     applyRange(it, selStart, selEnd) { seg ->
@@ -2517,7 +2549,7 @@ private fun EditPanel(a: PcmAudio, selStart: Int, selEnd: Int, hasClipboard: Boo
             }, enabled = hasSel, modifier = Modifier.weight(1f)) {
                 Text("A selezione", maxLines = 2)
             }
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 val g = dbToLin(gainDb.toDouble()).toFloat()
                 onOp("Guadagno tutto") {
                     applyAll(it) { seg -> FloatArray(seg.size) { i -> seg[i] * g } }
@@ -2527,23 +2559,23 @@ private fun EditPanel(a: PcmAudio, selStart: Int, selEnd: Int, hasClipboard: Boo
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 onOp("Normalizza picco -1 dB") { normalizePeak(it, -1.0) }
             }, modifier = Modifier.weight(1f)) {
                 Text("Normalizza picco", maxLines = 2)
             }
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 onOp("Normalizza RMS -16 dB") { normalizeRms(it, -16.0) }
             }, modifier = Modifier.weight(1f)) {
                 Text("Normalizza RMS", maxLines = 2)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = { onOp("Rimuovi DC offset") { removeDc(it) } },
+            SuiteOutlinedButton(onClick = { onOp("Rimuovi DC offset") { removeDc(it) } },
                 modifier = Modifier.weight(1f)) {
                 Text("Rimuovi DC", maxLines = 2)
             }
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 onOp("Inverti polarità") {
                     applyAll(it) { seg -> FloatArray(seg.size) { i -> -seg[i] } }
                 }
@@ -2591,7 +2623,7 @@ private fun EffectsPanel(a: PcmAudio, selStart: Int, selEnd: Int,
         Text(if (hasSel) "Applicati alla selezione" else "Applicati a tutto il file",
             style = MaterialTheme.typography.bodySmall)
         Text("Equalizzatore 5 bande", style = MaterialTheme.typography.titleMedium)
-        OutlinedButton(onClick = {
+        SuiteOutlinedButton(onClick = {
             eq = floatArrayOf(-2f, 0f, 1.5f, 2f, 0f); eqTick++
         }) { Text("Consigliato voce: bassi −2, medi +1.5, presenza +2",
             maxLines = 2) }
@@ -2602,17 +2634,17 @@ private fun EffectsPanel(a: PcmAudio, selStart: Int, selEnd: Int,
                 }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 onPreview("EQ") { ranged { seg, sr ->
                     eqChannel(seg, sr, DoubleArray(5) { eq[it].toDouble() }) }(it) }
             }, modifier = Modifier.weight(1f)) { Text("Anteprima EQ", maxLines = 2) }
-            Button(onClick = {
+            SuiteButton(onClick = {
                 onOp("Equalizzatore") { ranged { seg, sr ->
                     eqChannel(seg, sr, DoubleArray(5) { eq[it].toDouble() }) }(it) }
             }, modifier = Modifier.weight(1f)) { Text("Applica EQ", maxLines = 2) }
         }
         Text("Compressore", style = MaterialTheme.typography.titleMedium)
-        OutlinedButton(onClick = {
+        SuiteOutlinedButton(onClick = {
             compThr = -18f; compRatio = 2.5f; compMakeup = 0f
         }) { Text("Consigliato voce: soglia −18 dB, rapporto 2.5, makeup 0",
             maxLines = 2) }
@@ -2620,12 +2652,12 @@ private fun EffectsPanel(a: PcmAudio, selStart: Int, selEnd: Int,
         SliderRow("Rapporto", compRatio, 1f..20f, { "%.1f:1".format(it) }) { compRatio = it }
         SliderRow("Makeup", compMakeup, 0f..24f, { "%.0f dB".format(it) }) { compMakeup = it }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 onPreview("Compressore") { ranged { seg, sr ->
                     compressorChannel(seg, sr, compThr.toDouble(), compRatio.toDouble(),
                         10.0, 200.0, compMakeup.toDouble()) }(it) }
             }, modifier = Modifier.weight(1f)) { Text("Anteprima", maxLines = 2) }
-            Button(onClick = {
+            SuiteButton(onClick = {
                 onOp("Compressore") { ranged { seg, sr ->
                     compressorChannel(seg, sr, compThr.toDouble(), compRatio.toDouble(),
                         10.0, 200.0, compMakeup.toDouble()) }(it) }
@@ -2635,11 +2667,11 @@ private fun EffectsPanel(a: PcmAudio, selStart: Int, selEnd: Int,
         SliderRow("Tetto limiter", limiterCeil, -12f..0f, { "%.1f dB".format(it) }) { limiterCeil = it }
         SliderRow("Passa-alto", hpFreq, 20f..400f, { "%.0f Hz".format(it) }) { hpFreq = it }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Button(onClick = {
+            SuiteButton(onClick = {
                 onOp("Limiter") { ranged { seg, sr ->
                     limiterChannel(seg, sr, limiterCeil.toDouble()) }(it) }
             }, modifier = Modifier.weight(1f)) { Text("Applica limiter", maxLines = 2) }
-            Button(onClick = {
+            SuiteButton(onClick = {
                 onOp("Passa-alto") { ranged { seg, sr ->
                     highPass(sr, hpFreq.toDouble()).process(seg) }(it) }
             }, modifier = Modifier.weight(1f)) { Text("Applica HP", maxLines = 2) }
@@ -2647,7 +2679,7 @@ private fun EffectsPanel(a: PcmAudio, selStart: Int, selEnd: Int,
         Text("Velocità (resample: cambia anche il pitch, dichiarato)",
             style = MaterialTheme.typography.titleMedium)
         SliderRow("Velocità", speed, 0.5f..2f, { "%.2fx".format(it) }) { speed = it }
-        Button(onClick = {
+        SuiteButton(onClick = {
             onOp("Velocità ${"%.2f".format(speed)}x") { audio ->
                 val chans = (0 until audio.channels).map { c ->
                     resampleChannel(audio.channelData(c), audio.sampleRate,
@@ -2695,12 +2727,12 @@ private fun EffectsPanel(a: PcmAudio, selStart: Int, selEnd: Int,
             color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 onPreview("Prima (originale)") { audio -> audio }
             }, modifier = Modifier.weight(1f)) {
                 Text("▶ Prima", maxLines = 2)
             }
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 onPreview("Tonalità/Tempo") { audio ->
                     pitchTempoSegment(audio, selStart, selEnd,
                         semitones, tempoPct)
@@ -2709,7 +2741,7 @@ private fun EffectsPanel(a: PcmAudio, selStart: Int, selEnd: Int,
                 Text("▶ Dopo (anteprima)", maxLines = 2)
             }
         }
-        Button(onClick = {
+        SuiteButton(onClick = {
             val label = "Tonalità ${if (semitones > 0) "+" else ""}$semitones st" +
                 " · Tempo $tempoPct%"
             onOp(label) { audio ->
@@ -2740,7 +2772,7 @@ private fun EffectsPanel(a: PcmAudio, selStart: Int, selEnd: Int,
                 "Karaoke" to floatArrayOf(0.50f, 1.6f, 0.28f, 0.50f, 20f),
                 "Voce calda" to floatArrayOf(0.35f, 1.2f, 0.16f, 0.65f, 10f),
             ).forEach { (name, p) ->
-                FilterChip(selected = revPreset == name, onClick = {
+                SuiteFilterChip(selected = revPreset == name, onClick = {
                     revPreset = name
                     revSize = p[0]; revTail = p[1]; revMix = p[2]
                     revDamp = p[3]; revPre = p[4]
@@ -2765,7 +2797,7 @@ private fun EffectsPanel(a: PcmAudio, selStart: Int, selEnd: Int,
             Switch(checked = extendTail, onCheckedChange = { extendTail = it })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 onPreview("Riverbero") { audio ->
                     applyReverb(audio, selStart, selEnd, revSize.toDouble(),
                         revTail.toDouble(), revMix.toDouble(), revDamp.toDouble(),
@@ -2774,7 +2806,7 @@ private fun EffectsPanel(a: PcmAudio, selStart: Int, selEnd: Int,
             }, modifier = Modifier.weight(1f)) {
                 Text("Anteprima", maxLines = 2)
             }
-            Button(onClick = {
+            SuiteButton(onClick = {
                 onOp("Riverbero" + if (revPreset.isNotEmpty()) " $revPreset" else "") { audio ->
                     applyReverb(audio, selStart, selEnd, revSize.toDouble(),
                         revTail.toDouble(), revMix.toDouble(), revDamp.toDouble(),
@@ -2794,15 +2826,15 @@ private fun EffectsPanel(a: PcmAudio, selStart: Int, selEnd: Int,
             style = MaterialTheme.typography.bodySmall)
         Row(Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 echoMs = 280f; echoFb = 0.32f; echoMix = 0.22f; echoDamp = 4500f
             }) { Text("Consigliato voce karaoke", maxLines = 2) }
             listOf(90, 100, 120).forEach { bpm ->
-                FilterChip(selected = echoMs == 60000f / bpm,
+                SuiteFilterChip(selected = echoMs == 60000f / bpm,
                     onClick = { echoMs = 60000f / bpm },
                     label = { Text("$bpm BPM", maxLines = 2) })
             }
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 val now = System.currentTimeMillis()
                 val last = tapTimes.lastOrNull()
                 if (last != null && now - last in 200..2000) {
@@ -2825,7 +2857,7 @@ private fun EffectsPanel(a: PcmAudio, selStart: Int, selEnd: Int,
             "sicurezza protegge, ma l'effetto si impasta.",
             color = MaterialTheme.colorScheme.error)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 onPreview("Eco") { audio ->
                     applyDelay(audio, selStart, selEnd, echoMs.toDouble(),
                         echoFb.toDouble(), echoMix.toDouble(),
@@ -2834,7 +2866,7 @@ private fun EffectsPanel(a: PcmAudio, selStart: Int, selEnd: Int,
             }, modifier = Modifier.weight(1f)) {
                 Text("Anteprima", maxLines = 2)
             }
-            Button(onClick = {
+            SuiteButton(onClick = {
                 onOp("Eco ${echoMs.roundToInt()} ms") { audio ->
                     applyDelay(audio, selStart, selEnd, echoMs.toDouble(),
                         echoFb.toDouble(), echoMix.toDouble(),
@@ -2873,14 +2905,14 @@ private fun SilenceNoisePanel(a: PcmAudio, selStart: Int, selEnd: Int,
         SliderRow("Durata minima", minDur, 0.1f..3f, { "%.1f s".format(it) }) { minDur = it }
         SliderRow("Margine da conservare", marginMs, 0f..1000f,
             { "%.0f ms".format(it) }) { marginMs = it }
-        Button(onClick = {
+        SuiteButton(onClick = {
             silences = detectSilences(a, thrDb.toDouble(), minDur.toDouble())
             AppState.addLog("Silenzi trovati: ${silences.size}")
         }, modifier = Modifier.fillMaxWidth()) {
             Text("Rileva silenzi", maxLines = 2)
         }
         silences.take(30).forEach { z ->
-            OutlinedButton(onClick = { onSeekSelect(z.startFrame, z.endFrame) },
+            SuiteOutlinedButton(onClick = { onSeekSelect(z.startFrame, z.endFrame) },
                 modifier = Modifier.fillMaxWidth()) {
                 Text("Silenzio ${fmtTime(z.startFrame.toDouble() / a.sampleRate)} → " +
                     "${fmtTime(z.endFrame.toDouble() / a.sampleRate)}",
@@ -2890,7 +2922,7 @@ private fun SilenceNoisePanel(a: PcmAudio, selStart: Int, selEnd: Int,
         if (silences.size > 30) Text("…e altri ${silences.size - 30}",
             style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Button(onClick = {
+            SuiteButton(onClick = {
                 onOp("Trim silenzi inizio/fine") { audio ->
                     val zones = detectSilences(audio, thrDb.toDouble(), 0.05)
                     val margin = (marginMs / 1000 * audio.sampleRate).roundToInt()
@@ -2907,7 +2939,7 @@ private fun SilenceNoisePanel(a: PcmAudio, selStart: Int, selEnd: Int,
             }, modifier = Modifier.weight(1f)) {
                 Text("Trim inizio/fine", maxLines = 2)
             }
-            Button(onClick = {
+            SuiteButton(onClick = {
                 onOp("Accorcia silenzi interni") { audio ->
                     val zones = detectSilences(audio, thrDb.toDouble(), minDur.toDouble())
                     val margin = (marginMs / 1000 * audio.sampleRate).roundToInt()
@@ -2928,7 +2960,7 @@ private fun SilenceNoisePanel(a: PcmAudio, selStart: Int, selEnd: Int,
         }
         SliderRow("Gate dolce: soglia", gateThr, -80f..-20f,
             { "%.0f dB".format(it) }) { gateThr = it }
-        OutlinedButton(onClick = {
+        SuiteOutlinedButton(onClick = {
             onOp("Gate dolce") {
                 applyAll(it) { seg -> gateChannel(seg, it.sampleRate,
                     gateThr.toDouble(), 24.0) }
@@ -2939,7 +2971,7 @@ private fun SilenceNoisePanel(a: PcmAudio, selStart: Int, selEnd: Int,
     }
     GlassCard(Modifier.fillMaxWidth()) {
         Text("Riduzione rumore spettrale", style = MaterialTheme.typography.titleMedium)
-        OutlinedButton(onClick = {
+        SuiteOutlinedButton(onClick = {
             strengthDb = 8f; sensitivity = 0.4f; floorDb = -20f
         }) { Text("Consigliato: 8 dB, sensibilità 0.4, pavimento −20 dB",
             maxLines = 2) }
@@ -2947,7 +2979,7 @@ private fun SilenceNoisePanel(a: PcmAudio, selStart: Int, selEnd: Int,
             "acquisisci il profilo, poi applica. Il denoise IA DeepFilterNet3 " +
             "arriva nella prossima versione: qui niente etichette finte.",
             style = MaterialTheme.typography.bodySmall)
-        Button(onClick = {
+        SuiteButton(onClick = {
             val seg = if (selEnd > selStart) sliceAudio(a, selStart, selEnd) else a
             onProfile(noiseProfile(seg.monoMix()))
         }, enabled = selEnd > selStart, modifier = Modifier.fillMaxWidth()) {
@@ -2959,8 +2991,8 @@ private fun SilenceNoisePanel(a: PcmAudio, selStart: Int, selEnd: Int,
         SliderRow("Sensibilità", sensitivity, 0f..1f, { "%.2f".format(it) }) { sensitivity = it }
         SliderRow("Pavimento rumore", floorDb, -48f..-6f, { "%.0f dB".format(it) }) { floorDb = it }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = {
-                val prof = noiseProf ?: return@OutlinedButton
+            SuiteOutlinedButton(onClick = {
+                val prof = noiseProf ?: return@SuiteOutlinedButton
                 onPreview("Riduzione rumore") { audio ->
                     applyAll(audio) { seg -> spectralDenoiseChannel(seg, prof,
                         strengthDb.toDouble(), sensitivity.toDouble(), floorDb.toDouble()) }
@@ -2968,8 +3000,8 @@ private fun SilenceNoisePanel(a: PcmAudio, selStart: Int, selEnd: Int,
             }, enabled = noiseProf != null, modifier = Modifier.weight(1f)) {
                 Text("Anteprima", maxLines = 2)
             }
-            Button(onClick = {
-                val prof = noiseProf ?: return@Button
+            SuiteButton(onClick = {
+                val prof = noiseProf ?: return@SuiteButton
                 onOp("Riduzione rumore") { audio ->
                     if (selEnd > selStart)
                         applyRange(audio, selStart, selEnd) { seg ->
@@ -2990,7 +3022,7 @@ private fun SilenceNoisePanel(a: PcmAudio, selStart: Int, selEnd: Int,
             "(${"%.3f".format(analysis.clipPercent)}%) · zone: ${clipZones.size}",
             style = MaterialTheme.typography.bodyMedium)
         clipZones.take(20).forEach { z ->
-            OutlinedButton(onClick = { onSeekSelect(z.startFrame, z.endFrame) },
+            SuiteOutlinedButton(onClick = { onSeekSelect(z.startFrame, z.endFrame) },
                 modifier = Modifier.fillMaxWidth()) {
                 Text("Saturazione ${fmtTime(z.startFrame.toDouble() / a.sampleRate)} → " +
                     fmtTime(z.endFrame.toDouble() / a.sampleRate),
@@ -2999,7 +3031,7 @@ private fun SilenceNoisePanel(a: PcmAudio, selStart: Int, selEnd: Int,
         }
         SliderRow("Intensità riparazione declipping", declipIntensity, 0f..1f,
             { "%.0f%%".format(it * 100) }) { declipIntensity = it }
-        Button(onClick = {
+        SuiteButton(onClick = {
             onOp("Ripara clipping") { audio ->
                 applyAll(audio) { seg ->
                     declipChannel(seg, 0.999f, declipIntensity).first }
@@ -3012,7 +3044,7 @@ private fun SilenceNoisePanel(a: PcmAudio, selStart: Int, selEnd: Int,
             style = MaterialTheme.typography.bodySmall)
         SliderRow("Soft limiter anti-saturazione: tetto", softCeil, -12f..0f,
             { "%.1f dB".format(it) }) { softCeil = it }
-        OutlinedButton(onClick = {
+        SuiteOutlinedButton(onClick = {
             onOp("Soft limiter") {
                 applyAll(it) { seg -> softLimitChannel(seg, softCeil.toDouble()) }
             }
@@ -3097,7 +3129,7 @@ private fun ExportPanel(a: PcmAudio, lastExport: File?,
         Text("Export", style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("WAV", "FLAC", "MP3").forEach { f ->
-                FilterChip(selected = format == f, onClick = { format = f },
+                SuiteFilterChip(selected = format == f, onClick = { format = f },
                     label = { Text(f, maxLines = 2) },
                     modifier = Modifier.weight(1f))
             }
@@ -3106,7 +3138,7 @@ private fun ExportPanel(a: PcmAudio, lastExport: File?,
             Text("Bit depth WAV", style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(16, 24, 32).forEach { b ->
-                    FilterChip(selected = bits == b, onClick = { bits = b },
+                    SuiteFilterChip(selected = bits == b, onClick = { bits = b },
                         label = { Text(if (b == 32) "32 float" else "$b bit",
                             maxLines = 2) })
                 }
@@ -3117,7 +3149,7 @@ private fun ExportPanel(a: PcmAudio, lastExport: File?,
                 "file più grandi, qualità identica)", style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(16, 24).forEach { b ->
-                    FilterChip(selected = bits == b, onClick = { bits = b },
+                    SuiteFilterChip(selected = bits == b, onClick = { bits = b },
                         label = { Text("$b bit", maxLines = 2) })
                 }
             }
@@ -3128,7 +3160,7 @@ private fun ExportPanel(a: PcmAudio, lastExport: File?,
             Row(Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(64, 96, 128, 160, 192, 256, 320).forEach { br ->
-                    FilterChip(selected = bitrate == br, onClick = { bitrate = br },
+                    SuiteFilterChip(selected = bitrate == br, onClick = { bitrate = br },
                         label = { Text("$br", maxLines = 2) })
                 }
             }
@@ -3139,16 +3171,16 @@ private fun ExportPanel(a: PcmAudio, lastExport: File?,
             listOf(16000, 22050, 32000, 44100, 48000, 96000)
                 .filter { it <= 48000 || a.sampleRate >= 96000 }
                 .forEach { rate ->
-                    FilterChip(selected = sampleRate == rate,
+                    SuiteFilterChip(selected = sampleRate == rate,
                         onClick = { sampleRate = rate },
                         label = { Text("${rate / 1000.0}k", maxLines = 2) })
                 }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(selected = channels == 1, onClick = { channels = 1 },
+            SuiteFilterChip(selected = channels == 1, onClick = { channels = 1 },
                 label = { Text("Mono", maxLines = 2) })
-            FilterChip(selected = channels == 2, onClick = { channels = 2 },
+            SuiteFilterChip(selected = channels == 2, onClick = { channels = 2 },
                 label = { Text("Stereo", maxLines = 2) })
             Spacer(Modifier.weight(1f))
             Text("Dither", style = MaterialTheme.typography.bodyMedium)
@@ -3159,7 +3191,7 @@ private fun ExportPanel(a: PcmAudio, lastExport: File?,
         OutlinedTextField(fileName, { fileName = it },
             label = { Text("Nome file") }, modifier = Modifier.fillMaxWidth(),
             singleLine = true)
-        Button(onClick = {
+        SuiteButton(onClick = {
             scope.launch {
                 onBusy("Export $format", 0f)
                 try {
@@ -3213,7 +3245,7 @@ private fun ExportPanel(a: PcmAudio, lastExport: File?,
                    "com.davide.trascrivilibera" to "TrascriviLibera",
                    "com.davide.videolibera" to "VideoLibera")
                 .forEach { (pkg, label) ->
-                    Button(onClick = {
+                    SuiteButton(onClick = {
                         scope.launch {
                             try {
                                 val installed = runCatching {
@@ -3274,7 +3306,7 @@ private fun ExportPanel(a: PcmAudio, lastExport: File?,
                 }
         }
         if (lastExport != null && lastExport.exists() && lastExport.length() > 0) {
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 runCatching {
                     val uri = FileProvider.getUriForFile(ctx,
                         "${ctx.packageName}.fileprovider", lastExport)
@@ -3306,7 +3338,7 @@ private fun ProjectsPanel(a: PcmAudio, projectTick: Int,
         Text("Progetti sul telefono", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(name, { name = it }, label = { Text("Nome progetto") },
             modifier = Modifier.fillMaxWidth(), singleLine = true)
-        Button(onClick = {
+        SuiteButton(onClick = {
             scope.launch(Dispatchers.IO) {
                 val id = "p" + System.currentTimeMillis()
                 saveProject(ctx, a.copy(name = name.ifBlank { a.name }), id)
@@ -3328,13 +3360,13 @@ private fun ProjectsPanel(a: PcmAudio, projectTick: Int,
                         "${p.sampleRate} Hz · ${if (p.channels == 1) "mono" else "stereo"}",
                         style = MaterialTheme.typography.bodySmall)
                 }
-                Button(onClick = {
+                SuiteButton(onClick = {
                     scope.launch {
                         val loaded = withContext(Dispatchers.IO) { loadProject(p.dir) }
                         if (loaded != null) onOpen(loaded)
                     }
                 }) { Text("Apri", maxLines = 2) }
-                IconButton(onClick = {
+                SuiteIconButton(onClick = {
                     p.dir.deleteRecursively(); onChanged()
                 }) { Icon(Icons.Filled.Delete, "Elimina progetto") }
             }
@@ -3397,7 +3429,7 @@ private fun StrumentiPanel(a: PcmAudio, selStart: Int, selEnd: Int,
                 "timbri sintetizzati semplici. Accordi e tonalità sono " +
                 "correggibili qui sotto; decide sempre l'orecchio.",
                 style = MaterialTheme.typography.bodySmall)
-            Button(onClick = {
+            SuiteButton(onClick = {
                 analyzing = true; error = null
                 scope.launch {
                     try {
@@ -3449,7 +3481,7 @@ private fun StrumentiPanel(a: PcmAudio, selStart: Int, selEnd: Int,
                         Text("${fmtTime(seg.startSec)} → ${fmtTime(seg.endSec)}",
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1.2f))
-                        FilterChip(selected = editIndex == i,
+                        SuiteFilterChip(selected = editIndex == i,
                             onClick = { editIndex = if (editIndex == i) -1 else i },
                             label = { Text("${seg.name} · ${seg.confidence}%",
                                 maxLines = 2) })
@@ -3464,7 +3496,7 @@ private fun StrumentiPanel(a: PcmAudio, selStart: Int, selEnd: Int,
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         NOTE_NAMES_IT.forEachIndexed { pc, name ->
-                            FilterChip(selected = seg.rootPc == pc, onClick = {
+                            SuiteFilterChip(selected = seg.rootPc == pc, onClick = {
                                 segments = segments.mapIndexed { j, s2 ->
                                     if (j == editIndex) s2.copy(rootPc = pc) else s2 }
                             }, label = { Text(name, maxLines = 1) })
@@ -3472,15 +3504,15 @@ private fun StrumentiPanel(a: PcmAudio, selStart: Int, selEnd: Int,
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(selected = !seg.minor, onClick = {
+                        SuiteFilterChip(selected = !seg.minor, onClick = {
                             segments = segments.mapIndexed { j, s2 ->
                                 if (j == editIndex) s2.copy(minor = false) else s2 }
                         }, label = { Text("Maggiore", maxLines = 1) })
-                        FilterChip(selected = seg.minor, onClick = {
+                        SuiteFilterChip(selected = seg.minor, onClick = {
                             segments = segments.mapIndexed { j, s2 ->
                                 if (j == editIndex) s2.copy(minor = true) else s2 }
                         }, label = { Text("Minore", maxLines = 1) })
-                        OutlinedButton(onClick = { editIndex = -1 }) {
+                        SuiteOutlinedButton(onClick = { editIndex = -1 }) {
                             Text("Fatto", maxLines = 1)
                         }
                     }
@@ -3494,7 +3526,7 @@ private fun StrumentiPanel(a: PcmAudio, selStart: Int, selEnd: Int,
                     NOTE_NAMES_IT.forEachIndexed { pc, name ->
                         var diff = pc - an.keyRootPc
                         if (diff > 6) diff -= 12; if (diff < -6) diff += 12
-                        FilterChip(selected = transpose == diff, onClick = {
+                        SuiteFilterChip(selected = transpose == diff, onClick = {
                             transpose = diff
                             onToast("Strumenti trasposti di $diff semitoni " +
                                 "(tonalità manuale $name)")
@@ -3515,7 +3547,7 @@ private fun StrumentiPanel(a: PcmAudio, selStart: Int, selEnd: Int,
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("Ballata", "Pop", "Morbido").forEachIndexed { i, label ->
-                        FilterChip(selected = style == i, onClick = { style = i },
+                        SuiteFilterChip(selected = style == i, onClick = { style = i },
                             label = { Text(label, maxLines = 1) })
                     }
                 }
@@ -3560,12 +3592,12 @@ private fun StrumentiPanel(a: PcmAudio, selStart: Int, selEnd: Int,
                      else "Anteprima e Applica su tutto il file.",
                     style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = {
+                    SuiteOutlinedButton(onClick = {
                         onPreview("originale") { it }
                     }, modifier = Modifier.weight(1f)) {
                         Text("▶ A: originale", maxLines = 2)
                     }
-                    Button(onClick = {
+                    SuiteButton(onClick = {
                         val segs = segments; val st = settings()
                         onPreview("con strumenti") { audio ->
                             renderAccompaniment(audio, segs, st) }
@@ -3573,14 +3605,14 @@ private fun StrumentiPanel(a: PcmAudio, selStart: Int, selEnd: Int,
                         Text("▶ B: con strumenti", maxLines = 2)
                     }
                 }
-                Button(onClick = {
+                SuiteButton(onClick = {
                     val segs = segments; val st = settings()
                     onOp("Aggiungi strumenti (DSP)") { audio ->
                         renderAccompaniment(audio, segs, st) }
                 }, modifier = Modifier.fillMaxWidth()) {
                     Text("Applica mix con strumenti", maxLines = 2)
                 }
-                OutlinedButton(onClick = {
+                SuiteOutlinedButton(onClick = {
                     val segs = segments; val st = settings()
                     onOp("Solo strumenti (DSP)") { audio ->
                         renderAccompaniment(audio, segs, st, soloInstruments = true) }

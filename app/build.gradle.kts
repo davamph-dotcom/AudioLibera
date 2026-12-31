@@ -20,8 +20,8 @@ android {
         applicationId = "com.davide.audiolibera"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.4.4"
+        versionCode = 17
+        versionName = "1.5.1"
     }
     signingConfigs {
         create("stable") {
@@ -63,4 +63,5 @@ dependencies {
     implementation("de.sciss:jump3r:1.0.5")
     // Condividi app (v1.4.2): generazione QR locale installazione.
     implementation("com.google.zxing:core:3.5.3")
+    testImplementation("junit:junit:4.13.2")
 }
