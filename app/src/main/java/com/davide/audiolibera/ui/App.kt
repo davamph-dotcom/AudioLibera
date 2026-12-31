@@ -16,6 +16,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
@@ -57,6 +59,7 @@ import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -255,6 +258,13 @@ fun AudioLiberaApp(incoming: com.davide.audiolibera.IncomingShare?) {
     var motionStyle by remember {
         mutableStateOf(SuiteMotionPrefs.style(ctx)) }
     var showAppearance by rememberSaveable { mutableStateOf(false) }
+    var showQuickPanel by remember { mutableStateOf(false) }
+    var quickHintSeen by remember {
+        mutableStateOf(prefs.getBoolean(QuickPanelLogic.HINT_KEY, false)) }
+    fun dismissQuickHint() {
+        quickHintSeen = true
+        prefs.edit().putBoolean(QuickPanelLogic.HINT_KEY, true).apply()
+    }
     var showExit by remember { mutableStateOf(false) }
 
     AudioLiberaTheme(background = background, themeMode = themeMode,
@@ -272,6 +282,8 @@ fun AudioLiberaApp(incoming: com.davide.audiolibera.IncomingShare?) {
         BackHandler {
             when {
                 showExit -> showExit = false
+                // Indietro chiude solo il pannello rapido, editor intatto.
+                showQuickPanel -> showQuickPanel = false
                 showAppearance -> { AppState.addLog("Back: Aspetto -> editor"); showAppearance = false }
                 else -> { AppState.addLog("Back: conferma uscita dirty=${EditorFlags.dirty} busy=${EditorFlags.busy}")
                     showExit = true }
@@ -359,9 +371,42 @@ fun AudioLiberaApp(incoming: com.davide.audiolibera.IncomingShare?) {
                         onMessage = { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() },
                     )
                 } else {
-                    EditorContent(incoming, dark, onOpenAppearance = {
-                        showAppearance = true; AppState.addLog("Aspetto: aperto da header") })
+                    EditorContent(incoming, dark,
+                        onOpenAppearance = {
+                            showAppearance = true
+                            AppState.addLog("Aspetto: aperto da header") },
+                        onOpenQuickPanel = {
+                            dismissQuickHint(); showQuickPanel = true },
+                        showQuickHint = !showQuickPanel &&
+                            QuickPanelLogic.shouldShowHint(quickHintSeen),
+                        onDismissQuickHint = { dismissQuickHint() })
                 }
+                // Pannello rapido sopra l'editor: cambi immediati,
+                // waveform/riproduzione/registrazione intatte.
+                QuickPanelSheet(
+                    visible = showQuickPanel && !showAppearance,
+                    themeMode = themeMode,
+                    onThemeMode = { themeMode = it
+                        prefs.edit().putString("theme_mode", it.name).apply() },
+                    motionEnabled = motionEnabled,
+                    onMotionEnabled = {
+                        motionEnabled = it
+                        SuiteMotionPrefs.setEnabled(ctx, it)
+                    },
+                    motionStyle = motionStyle,
+                    onMotionStyle = {
+                        motionStyle = it
+                        SuiteMotionPrefs.setStyle(ctx, it)
+                    },
+                    background = background,
+                    onBackground = { background = it
+                        prefs.edit().putString("background_style", it.name).apply() },
+                    onOpenAppearance = {
+                        showQuickPanel = false
+                        showAppearance = true
+                    },
+                    onDismiss = { showQuickPanel = false },
+                )
                 // v1.2.2 (Davide): NIENTE gear flottante in AudioLibera,
                 // occupava spazio e rubava visuale. Ingranaggio compatto
                 // nell'header (eccezione funzionale voluta da Davide
@@ -442,10 +487,13 @@ private fun copyIncoming(ctx: Context, uri: Uri): Triple<File, String, String> {
     return Triple(out, shownName, format)
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark: Boolean,
-                          onOpenAppearance: () -> Unit = {}) {
+                          onOpenAppearance: () -> Unit = {},
+                          onOpenQuickPanel: () -> Unit = {},
+                          showQuickHint: Boolean = false,
+                          onDismissQuickHint: () -> Unit = {}) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var audio by remember { mutableStateOf<PcmAudio?>(null) }
@@ -1007,10 +1055,17 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                 val gearInteraction = remember {
                     androidx.compose.foundation.interaction
                         .MutableInteractionSource() }
-                Surface(onClick = onOpenAppearance,
+                Surface(
                     modifier = Modifier.size(40.dp)
-                        .suitePressScale(gearInteraction, small = true),
-                    interactionSource = gearInteraction,
+                        .suitePressScale(gearInteraction, small = true)
+                        .clip(RoundedCornerShape(12.dp))
+                        .combinedClickable(
+                            interactionSource = gearInteraction,
+                            indication = androidx.compose.material3.ripple(),
+                            onClick = onOpenAppearance,
+                            onLongClick = onOpenQuickPanel,
+                            onLongClickLabel = "Apri pannello rapido",
+                        ),
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -1018,6 +1073,29 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                     Box(contentAlignment = Alignment.Center) {
                         Icon(Icons.Filled.Settings, "Impostazioni aspetto",
                             modifier = Modifier.size(22.dp))
+                    }
+                }
+            }
+            if (showQuickHint) {
+                Row(Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme
+                                .surfaceContainerHigh.copy(alpha = 0.95f))
+                            .padding(start = 12.dp, end = 4.dp,
+                                top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Tieni premuto l'ingranaggio: pannello rapido",
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1, softWrap = false)
+                        SuiteIconButton(onClick = onDismissQuickHint) {
+                            Icon(Icons.Filled.Close,
+                                contentDescription = "Chiudi suggerimento",
+                                modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }

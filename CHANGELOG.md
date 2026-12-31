@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.5.3] - 2026-12-31
+
+- Pannello rapido: pressione lunga sull'ingranaggio in intestazione
+  apre tema Chiaro/Scuro/Sistema, animazioni on/off +
+  Morbido/Fluido/Vivace e i 4 sfondi con anteprima, con effetto
+  immediato restando nell'editor (waveform, riproduzione e
+  registrazione intatte). Chiusura con tocco fuori, trascino in
+  giù o Indietro; suggerimento una tantum; tocco singolo invariato
+  verso Aspetto completo.
+
+
 ## [1.5.2] - 2026-12-31
 
 - Corretta la regressione SuiteMotion all'apertura: il progresso di
