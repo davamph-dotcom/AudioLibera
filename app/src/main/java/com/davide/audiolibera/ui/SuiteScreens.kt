@@ -315,7 +315,9 @@ private fun InfoCard() {
     SuiteCard {
         Text("Info, limiti e licenze", style = MaterialTheme.typography.titleLarge)
         Text(
-            "• AudioLibera v1.5.1: nuova icona suite approvata. " +
+            "• AudioLibera v1.5.2: corretta la schermata iniziale " +
+                "SuiteMotion che poteva restare spostata a destra. " +
+                "v1.5.1: nuova icona suite approvata. " +
                 "v1.5.0: animazioni interfaccia SuiteMotion " +
                 "(Fluido predefinito, Morbido/Vivace in Aspetto; waveform, " +
                 "playhead e transport mai animati in riproduzione). " +

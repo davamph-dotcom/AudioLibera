@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.5.2] - 2026-12-31
+
+- Corretta la regressione SuiteMotion all'apertura: il progresso di
+  transizione della prima schermata partiva da 1 e, non cambiando la
+  chiave iniziale, non veniva mai animato a 0; il contenuto restava
+  traslato a destra e tagliato fuori schermo.
+- Ora la prima schermata parte già assestata
+  (`INITIAL_SCREEN_PROGRESS = 0f`), con test di regressione dedicato.
+- Stessa firma e package, aggiornamento diretto sopra la v1.5.1 con
+  dati e preferenze preservati.
+
+
 ## [1.5.1] - 2026-12-31
 
 - Nuova icona launcher adattiva con l'artwork suite approvato

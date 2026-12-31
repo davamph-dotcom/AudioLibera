@@ -116,6 +116,14 @@ data class MotionTokens(
 )
 
 object SuiteMotion {
+    /**
+     * Progresso della prima schermata: 0 = già assestata. Non deve
+     * partire da 1: alla prima composizione previousKey == screenKey,
+     * quindi nessuna animazione la riporterebbe a 0 e il contenuto
+     * resterebbe traslato/tagliato fuori schermo.
+     */
+    const val INITIAL_SCREEN_PROGRESS = 0f
+
     private val tokenCache = mutableMapOf<MotionStyle, MotionTokens>()
 
     // Synchronized: il warm-up gira su IO mentre la UI può già leggere.
@@ -392,7 +400,7 @@ fun SuiteScreenTransition(
     val motionEnabled = LocalSuiteMotionEnabled.current
     val tokens = rememberMotionTokens()
     var previousKey by remember { mutableStateOf(screenKey) }
-    val progress = remember { Animatable(1f) }
+    val progress = remember { Animatable(SuiteMotion.INITIAL_SCREEN_PROGRESS) }
     LaunchedEffect(screenKey) {
         if (screenKey != previousKey) {
             val dir = if (screenKey > previousKey) 1f else -1f

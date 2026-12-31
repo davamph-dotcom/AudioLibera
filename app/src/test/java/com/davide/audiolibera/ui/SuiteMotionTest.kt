@@ -115,6 +115,13 @@ class SuiteMotionTest {
         assertEquals(620f, fluido.releaseSpring.stiffness, 0.0001f)
     }
 
+    @Test fun initialScreenProgressIsSettled() {
+        // Regressione apertura SuiteMotion: con progresso iniziale 1 la
+        // prima schermata restava traslata a destra e tagliata, perché
+        // previousKey == screenKey e nessuna animazione partiva.
+        assertEquals(0f, SuiteMotion.INITIAL_SCREEN_PROGRESS, 0f)
+    }
+
     @Test fun tokensCachedAndWarmUpIdempotent() {
         SuiteMotion.warmUp()
         SuiteMotion.warmUp()
