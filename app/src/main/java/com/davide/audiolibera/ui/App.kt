@@ -79,6 +79,8 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -224,6 +226,132 @@ private object EditorFlags {
     var busy by mutableStateOf(false)
     var recording by mutableStateOf(false)
     var playing by mutableStateOf(false)
+    // v1.6.0: sezione aperta condivisa shell/editor (Indietro coerente
+    // e stato conservato cambiando sezione/Aspetto). Indici legacy:
+    // 0 Consigli 1 Modifica 2 Effetti 3 Silenzi 4 Analisi 5 Export
+    // 6 Cronologia 7 Progetti 8 Allinea 9 Strumenti.
+    val tabState = mutableIntStateOf(0)
+    val editorTabState = mutableIntStateOf(0)
+    // v1.6.1 UI ibrida: in Editor le sezioni stanno chiuse dietro
+    // il pulsante "Sezioni" (schema B); Indietro le richiude prima
+    // di tornare indietro/uscire.
+    val sectionsOpenState = mutableStateOf(false)
+}
+
+/**
+ * Sezioni v1.6.0 (piano UI suite, una app alla volta): menu
+ * "Cosa vuoi fare?" con una sezione alla volta. Editor è la prima
+ * schermata (azione principale) e conserva le sue sotto-sezioni
+ * esistenti (Consigli/Modifica/Effetti/Silenzi/Analisi/Cronologia);
+ * Strumenti, Allinea base e voce, Progetti ed Export sono le altre
+ * sezioni esistenti promosse in testa. Nessuna funzione rimossa:
+ * waveform, selezione, cronologia e transport restano gli stessi e
+ * lo stato (audio, campi rememberSaveable dei pannelli, ultima
+ * sotto-sezione Editor) si conserva cambiando sezione.
+ */
+enum class AudioSection(val label: String) {
+    EDITOR("Editor"), STRUMENTI("Strumenti"),
+    ALLINEA("Allinea base e voce"), PROGETTI("Progetti"),
+    EXPORT("Export")
+}
+
+/** Sezione principale: prima schermata e destinazione di Indietro. */
+internal fun audioPrimarySection(): AudioSection = AudioSection.EDITOR
+
+/** Sotto-sezioni esistenti dell'Editor: (indice legacy, etichetta). */
+internal val audioEditorSubTabs: List<Pair<Int, String>> = listOf(
+    0 to "Consigli", 1 to "Modifica", 2 to "Effetti",
+    3 to "Silenzi", 4 to "Analisi", 6 to "Cronologia")
+
+internal fun audioSectionForTab(tab: Int): AudioSection = when (tab) {
+    9 -> AudioSection.STRUMENTI
+    8 -> AudioSection.ALLINEA
+    7 -> AudioSection.PROGETTI
+    5 -> AudioSection.EXPORT
+    else -> AudioSection.EDITOR
+}
+
+/** Indice legacy da aprire per una sezione; Editor riapre l'ultima
+ *  sotto-sezione usata (stato in memoria, mai azzerato). */
+internal fun audioTabForSection(section: AudioSection,
+                                lastEditorTab: Int): Int = when (section) {
+    AudioSection.EDITOR ->
+        if (audioEditorSubTabs.any { it.first == lastEditorTab })
+            lastEditorTab else 0
+    AudioSection.STRUMENTI -> 9
+    AudioSection.ALLINEA -> 8
+    AudioSection.PROGETTI -> 7
+    AudioSection.EXPORT -> 5
+}
+
+/**
+ * UI ibrida v1.6.1 (approvata da Davide dopo lo screenshot v1.6.0:
+ * la card "Cosa vuoi fare?" occupava troppo e la waveform non si
+ * vedeva). In Editor con audio aperto schema B collassabile: barra
+ * sottile sezione attiva/stato + pulsante Sezioni, waveform subito
+ * sotto a piena larghezza, transport sempre visibile in fondo.
+ * Nelle altre sezioni (e senza audio) schema A compatto: stato in
+ * una riga scorribile + chip piccoli scorrevoli, sempre visibili.
+ */
+internal fun audioUsesCollapsibleBar(section: AudioSection,
+                                     hasAudio: Boolean): Boolean =
+    section == AudioSection.EDITOR && hasAudio
+
+/** Descrizione breve della sezione aperta (riga scorribile). */
+internal fun audioSectionHint(section: AudioSection): String =
+    when (section) {
+        AudioSection.EDITOR -> "Editor: onda, selezione, Consigli, " +
+            "Modifica, Effetti, Silenzi, Analisi e Cronologia."
+        AudioSection.STRUMENTI -> "Strumenti: accordi, tonalità e " +
+            "accompagnamento sintetizzato (basso, piano, archi), " +
+            "DSP dichiarato, tutto offline."
+        AudioSection.ALLINEA -> "Allinea base e voce: importa la " +
+            "base, allinea la voce e renderizza il mix."
+        AudioSection.PROGETTI -> "Progetti: salva, riapri e gestisci " +
+            "i progetti sul telefono."
+        AudioSection.EXPORT -> "Export: WAV, FLAC e MP3, " +
+            "condivisione e rimando stem a VoceLibera."
+    }
+
+/**
+ * Stato di processo dei pannelli (v1.6.0): cambiando sezione i
+ * risultati calcolati e i campi non si perdono. Le analisi sono
+ * legate all'oggetto audio: aprire/modificare un altro audio le
+ * azzera, mai risultati applicati al file sbagliato.
+ */
+private object StrumentiSession {
+    var audioRef: PcmAudio? = null
+    val analysisState = mutableStateOf<HarmonyAnalysis?>(null)
+    val segmentsState = mutableStateOf<List<ChordSegment>>(emptyList())
+    val analyzingState = mutableStateOf(false)
+    val errorState = mutableStateOf<String?>(null)
+    val editIndexState = mutableIntStateOf(-1)
+    fun bind(a: PcmAudio) {
+        if (audioRef !== a) {
+            audioRef = a
+            analysisState.value = null
+            segmentsState.value = emptyList()
+            analyzingState.value = false
+            errorState.value = null
+            editIndexState.intValue = -1
+        }
+    }
+}
+
+private object EffectsSession {
+    val eqState = mutableStateOf(FloatArray(5))
+    val eqTickState = mutableIntStateOf(0)
+}
+
+private object SilenceSession {
+    var audioRef: PcmAudio? = null
+    val silencesState = mutableStateOf<List<TimeRange>>(emptyList())
+    fun bind(a: PcmAudio) {
+        if (audioRef !== a) {
+            audioRef = a
+            silencesState.value = emptyList()
+        }
+    }
 }
 
 @Composable
@@ -285,6 +413,21 @@ fun AudioLiberaApp(incoming: com.davide.audiolibera.IncomingShare?) {
                 // Indietro chiude solo il pannello rapido, editor intatto.
                 showQuickPanel -> showQuickPanel = false
                 showAppearance -> { AppState.addLog("Back: Aspetto -> editor"); showAppearance = false }
+                // Indietro richiude le Sezioni (schema B) restando
+                // in Editor con waveform piena.
+                EditorFlags.sectionsOpenState.value -> {
+                    EditorFlags.sectionsOpenState.value = false
+                    AppState.addLog("Back: Sezioni chiuse")
+                }
+                // Indietro da una sezione secondaria torna a Editor
+                // (ultima sotto-sezione), senza perdere stato.
+                audioSectionForTab(EditorFlags.tabState.intValue) !=
+                    audioPrimarySection() -> {
+                    EditorFlags.tabState.intValue = audioTabForSection(
+                        audioPrimarySection(),
+                        EditorFlags.editorTabState.intValue)
+                    AppState.addLog("Back: sezione -> Editor")
+                }
                 else -> { AppState.addLog("Back: conferma uscita dirty=${EditorFlags.dirty} busy=${EditorFlags.busy}")
                     showExit = true }
             }
@@ -502,7 +645,11 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
     var playhead by rememberSaveable { mutableIntStateOf(0) }
     var viewStart by rememberSaveable { mutableIntStateOf(0) }
     var viewFrames by rememberSaveable { mutableIntStateOf(0) }
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    // v1.6.0: sezione condivisa con la shell (EditorFlags), così
+    // Indietro e stato sopravvivono a cambi sezione/Aspetto.
+    var tab by EditorFlags.tabState
+    var editorTab by EditorFlags.editorTabState
+    var sectionsOpen by EditorFlags.sectionsOpenState
     var loopSel by rememberSaveable { mutableStateOf(false) }
     var busyLabel by remember { mutableStateOf<String?>(null) }
     var busyProgress by remember { mutableFloatStateOf(0f) }
@@ -949,6 +1096,12 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
     }
 
     val a = audio
+    // Ultima sotto-sezione Editor in memoria: tornando a Editor da
+    // Strumenti/Allinea/Progetti/Export si riapre dov'era.
+    LaunchedEffect(tab) {
+        if (audioEditorSubTabs.any { it.first == tab }) editorTab = tab
+    }
+    val section = audioSectionForTab(tab)
     val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp // desktop/TV/finestra larga: due colonne
@@ -1099,6 +1252,160 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                     }
                 }
             }
+            // v1.6.1 UI ibrida (approvata da Davide: la card
+            // "Cosa vuoi fare?" di v1.6.0 occupava troppo schermo e
+            // la waveform non si vedeva). Editor con audio = schema
+            // B collassabile: barra sottile sezione/stato + Sezioni,
+            // waveform massima subito sotto, transport visibile.
+            // Altre sezioni / senza audio = schema A compatto: stato
+            // una riga scorribile + chip piccoli scorrevoli. Header
+            // una riga sopra (titolo/Apri/Registra/ingranaggio),
+            // etichette intere, insets navbar nella colonna.
+            val stateShort = when {
+                isRecording -> "Registrazione in corso" +
+                    if (isPausedRec) " (in pausa)" else ""
+                busyLabel != null -> "Elaborazione: $busyLabel"
+                isPlaying -> "Riproduzione in corso"
+                isPaused -> "Riproduzione in pausa"
+                else -> "Fermo"
+            }
+            val statusLine = buildString {
+                append(when {
+                    a == null -> "Nessun audio aperto: importa, " +
+                        "registra o prova l'esempio in Editor"
+                    else -> "${a.name} · ${fmtTime(a.durationSec)} · " +
+                        "${a.sampleRate} Hz · " +
+                        if (a.channels == 1) "mono" else "stereo"
+                })
+                if (a != null) append(
+                    if (selEnd > selStart)
+                        " · selezione " + fmtTime(
+                            (selEnd - selStart).toDouble() / a.sampleRate)
+                    else " · nessuna selezione")
+                append(" · " + stateShort)
+                if (EditorFlags.dirty)
+                    append(" · modifiche non salvate in progetto")
+                stemHandoff?.let {
+                    append(" · stem ${it.stemLabel} da VoceLibera")
+                }
+            }
+            val sectionChips: @Composable () -> Unit = {
+                Row(Modifier.fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    AudioSection.entries.forEach { sec ->
+                        SuiteFilterChip(
+                            selected = section == sec,
+                            onClick = {
+                                if (section != sec) {
+                                    tab = audioTabForSection(sec, editorTab)
+                                    AppState.addLog("Sezione: ${sec.label}")
+                                }
+                                // Scelta fatta: in Editor si richiude
+                                // e torna la waveform piena.
+                                sectionsOpen = false
+                            },
+                            leadingIcon = {
+                                Icon(when (sec) {
+                                    AudioSection.EDITOR ->
+                                        Icons.Filled.ContentCut
+                                    AudioSection.STRUMENTI ->
+                                        Icons.Filled.LibraryMusic
+                                    AudioSection.ALLINEA ->
+                                        Icons.Filled.GraphicEq
+                                    AudioSection.PROGETTI ->
+                                        Icons.Filled.FolderOpen
+                                    AudioSection.EXPORT ->
+                                        Icons.Filled.Save
+                                }, contentDescription = null,
+                                    modifier = Modifier.size(16.dp))
+                            },
+                            label = {
+                                Text(sec.label, fontSize = 13.sp,
+                                    lineHeight = 16.sp, maxLines = 1,
+                                    softWrap = false)
+                            })
+                    }
+                }
+            }
+            if (audioUsesCollapsibleBar(section, a != null)) {
+                // Schema B: barra sottile, sezioni chiuse di default.
+                Surface(shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor =
+                        MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(start = 12.dp, end = 6.dp,
+                            top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(section.label, fontSize = 14.sp,
+                            lineHeight = 17.sp, fontWeight = FontWeight.Bold,
+                            maxLines = 1, softWrap = false)
+                        Text("· ${a!!.name} · $stateShort" +
+                            if (EditorFlags.dirty) " · non salvato" else "",
+                            fontSize = 13.sp, lineHeight = 16.sp,
+                            maxLines = 1, softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f))
+                        SuiteOutlinedButton(
+                            onClick = { sectionsOpen = !sectionsOpen },
+                            modifier = Modifier.heightIn(min = 40.dp),
+                            contentPadding = PaddingValues(
+                                horizontal = 10.dp, vertical = 4.dp)) {
+                            Text("Sezioni", fontSize = 13.sp,
+                                lineHeight = 16.sp, maxLines = 1,
+                                softWrap = false)
+                            Icon(if (sectionsOpen)
+                                    Icons.Filled.ExpandLess
+                                 else Icons.Filled.ExpandMore,
+                                contentDescription = if (sectionsOpen)
+                                    "Chiudi sezioni" else "Apri sezioni",
+                                modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+                if (sectionsOpen) {
+                    // Aperta sopra la waveform: stato completo una
+                    // riga scorribile, chip piccoli, descrizione.
+                    Text(statusLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold, maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()))
+                    sectionChips()
+                    Text(audioSectionHint(section),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, softWrap = false,
+                        modifier = Modifier.fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()))
+                }
+            } else {
+                // Schema A compatto: stato una riga + chip piccoli
+                // scorrevoli + descrizione una riga, sempre visibili.
+                Text(statusLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Bold, maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()))
+                sectionChips()
+                Text(audioSectionHint(section),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, softWrap = false,
+                    modifier = Modifier.fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()))
+            }
+            // Annulla/Ripristina + Prima/Dopo + limiter: v1.6.1
+            // stanno SOTTO la waveform (prima spingevano l'onda fuori
+            // schermo, screenshot Davide); funzioni e etichette
+            // invariate, sempre raggiungibili scorrendo di poco.
+            val historyRow: @Composable () -> Unit = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             // Annulla / Ripristina grandi, con nome modifica + Prima/Dopo
             // (nascosti nello stato vuoto: niente pulsanti disabilitati confusi)
             if (a != null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1142,6 +1449,8 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                         onClick = { safetyLimiter = !safetyLimiter },
                         label = { Text("Limiter sicurezza -1 dB",
                             maxLines = 2) })
+                }
+            }
                 }
             }
             message?.let {
@@ -1264,7 +1573,43 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                     },
                 )
             }
-            if (a == null) {
+            if (a == null && section != AudioSection.EDITOR) {
+                // Sezione senza audio: stato onesto e prossimo passo,
+                // mai schermata vuota o pulsanti morti.
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Text("${section.label}: serve un audio aperto",
+                            style = MaterialTheme.typography.titleLarge)
+                        Text("Importa un file o registra dal microfono: " +
+                            "poi questa sezione lavora su quell'audio. " +
+                            "Niente è andato perso, non c'era ancora " +
+                            "nessun progetto aperto.",
+                            style = MaterialTheme.typography.bodyMedium)
+                        SuiteButton(onClick = {
+                            picker.launch(arrayOf("audio/*")) },
+                            modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Filled.FolderOpen, null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Importa un file audio", maxLines = 2)
+                        }
+                        SuiteButton(onClick = { showRecord = true },
+                            modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Filled.Mic, null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Registra dal microfono", maxLines = 2)
+                        }
+                        SuiteOutlinedButton(onClick = {
+                            tab = audioTabForSection(
+                                AudioSection.EDITOR, editorTab) },
+                            modifier = Modifier.fillMaxWidth()) {
+                            Text("Vai a Editor", maxLines = 1,
+                                softWrap = false)
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
+            } else if (a == null) {
                 // Stato vuoto utile: niente cerchi enormi, azioni e recenti.
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1338,31 +1683,11 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
             if (a != null) {
                 val clipZones = remember(a) { detectClipZones(a) }
                 val waveformCard: @Composable () -> Unit = {
+                    // v1.6.1: waveform per prima nella card, massima
+                    // subito sotto la barra sottile; nome/durata/Hz
+                    // stanno nella barra (B) o nella riga di stato (A),
+                    // niente duplicati sopra l'onda.
                     GlassCard(Modifier.fillMaxWidth()) {
-                        Text(a.name, style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold, maxLines = 2)
-                        Text("${fmtTime(a.durationSec)} · ${a.sampleRate} Hz · " +
-                            if (a.channels == 1) "mono" else "stereo",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            SuiteFilterChip(selected = waveMode == WaveMode.CURSORE,
-                                onClick = { waveMode = WaveMode.CURSORE },
-                                label = { Icon(Icons.Filled.TouchApp, null)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Cursore", maxLines = 2) })
-                            SuiteFilterChip(selected = waveMode == WaveMode.SELEZIONE,
-                                onClick = { waveMode = WaveMode.SELEZIONE },
-                                label = { Icon(Icons.Filled.SelectAll, null)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Selezione", maxLines = 2) })
-                        }
-                        Text(if (waveMode == WaveMode.CURSORE)
-                            "Tocca o trascina l'onda: il cursore si sposta subito, anche in riproduzione. Scorri la pagina fuori dall'onda."
-                            else "Trascina sull'onda per selezionare; tocco breve = cursore. Scorri la pagina fuori dall'onda.",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.fillMaxWidth())
                         Box {
                             WaveformPanel(
                                 audio = a, viewStart = viewStart, viewFrames = viewFrames,
@@ -1397,6 +1722,24 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                         }
                         Minimap(a, viewStart, viewFrames, selStart, selEnd, playhead,
                             onViewChange = { s, f -> viewStart = s; viewFrames = f })
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            SuiteFilterChip(selected = waveMode == WaveMode.CURSORE,
+                                onClick = { waveMode = WaveMode.CURSORE },
+                                label = { Icon(Icons.Filled.TouchApp, null)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Cursore", maxLines = 2) })
+                            SuiteFilterChip(selected = waveMode == WaveMode.SELEZIONE,
+                                onClick = { waveMode = WaveMode.SELEZIONE },
+                                label = { Icon(Icons.Filled.SelectAll, null)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Selezione", maxLines = 2) })
+                        }
+                        Text(if (waveMode == WaveMode.CURSORE)
+                            "Tocca o trascina l'onda: il cursore si sposta subito, anche in riproduzione. Scorri la pagina fuori dall'onda."
+                            else "Trascina sull'onda per selezionare; tocco breve = cursore. Scorri la pagina fuori dall'onda.",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.fillMaxWidth())
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Zoom:", style = MaterialTheme.typography.bodyMedium,
@@ -1475,16 +1818,22 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                                 },
                                 onSendBack = { sendStemBack() })
                         }
-                        // SuiteMotion: indicatore a pillola che scorre
-                        // tra le 10 sezioni (etichette intere, riga
-                        // scorrevole portata in vista da sola).
-                        SuiteChipTabBar(
-                            labels = listOf("Consigli", "Modifica", "Effetti",
-                                "Silenzi", "Analisi", "Export", "Cronologia",
-                                "Progetti", "Allinea base e voce", "Strumenti"),
-                            selectedIndex = tab,
-                            onSelect = { tab = it },
-                        )
+                        // v1.6.0: dentro Editor restano le sue
+                        // sotto-sezioni esistenti (indicatore SuiteMotion,
+                        // etichette intere); Strumenti/Allinea/Progetti/
+                        // Export sono già scelti in testa, niente doppia
+                        // barra. Una sezione alla volta sotto l'onda.
+                        if (section == AudioSection.EDITOR) {
+                            val subIndex = audioEditorSubTabs
+                                .indexOfFirst { it.first == tab }
+                                .coerceAtLeast(0)
+                            SuiteChipTabBar(
+                                labels = audioEditorSubTabs.map { it.second },
+                                selectedIndex = subIndex,
+                                onSelect = { idx ->
+                                    tab = audioEditorSubTabs[idx].first },
+                            )
+                        }
                         // Transizione solo del pannello sezione:
                         // waveform, playhead e transport fuori, mai
                         // animati durante riproduzione/registrazione.
@@ -1588,8 +1937,10 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                     // destra, entrambe le colonne scorrono fino in fondo.
                     Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(Modifier.weight(1.3f)
-                            .verticalScroll(rememberScrollState())) {
+                            .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             waveformCard()
+                            historyRow()
                             Spacer(Modifier.height(16.dp))
                         }
                         Column(Modifier.weight(1f)
@@ -1609,6 +1960,7 @@ private fun EditorContent(incoming: com.davide.audiolibera.IncomingShare?, dark:
                         .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         waveformCard()
+                        historyRow()
                         panel()
                         Spacer(Modifier.height(16.dp))
                     }
@@ -2668,8 +3020,9 @@ private fun EditPanel(a: PcmAudio, selStart: Int, selEnd: Int, hasClipboard: Boo
 private fun EffectsPanel(a: PcmAudio, selStart: Int, selEnd: Int,
                          onOp: (String, (PcmAudio) -> PcmAudio) -> Unit,
                          onPreview: (String, (PcmAudio) -> PcmAudio) -> Unit) {
-    var eq by remember { mutableStateOf(FloatArray(5)) }
-    var eqTick by remember { mutableIntStateOf(0) }
+    // EQ in memoria cambiando sezione (v1.6.0).
+    var eq by EffectsSession.eqState
+    var eqTick by EffectsSession.eqTickState
     var compThr by rememberSaveable { mutableFloatStateOf(-18f) }
     var compRatio by rememberSaveable { mutableFloatStateOf(2.5f) }
     var compMakeup by rememberSaveable { mutableFloatStateOf(0f) }
@@ -2968,7 +3321,10 @@ private fun SilenceNoisePanel(a: PcmAudio, selStart: Int, selEnd: Int,
     var thrDb by rememberSaveable { mutableFloatStateOf(-45f) }
     var minDur by rememberSaveable { mutableFloatStateOf(0.5f) }
     var marginMs by rememberSaveable { mutableFloatStateOf(150f) }
-    var silences by remember(a) { mutableStateOf<List<TimeRange>>(emptyList()) }
+    // Silenzi rilevati in memoria cambiando sezione (v1.6.0),
+    // azzerati se cambia l'audio.
+    remember(a) { SilenceSession.bind(a) }
+    var silences by SilenceSession.silencesState
     var strengthDb by rememberSaveable { mutableFloatStateOf(8f) }
     var sensitivity by rememberSaveable { mutableFloatStateOf(0.4f) }
     var floorDb by rememberSaveable { mutableFloatStateOf(-20f) }
@@ -3202,7 +3558,7 @@ private fun ExportPanel(a: PcmAudio, lastExport: File?,
     var sampleRate by rememberSaveable { mutableIntStateOf(a.sampleRate) }
     var channels by rememberSaveable { mutableIntStateOf(a.channels) }
     var dither by rememberSaveable { mutableStateOf(true) }
-    var fileName by remember(a.name) { mutableStateOf(a.name) }
+    var fileName by rememberSaveable(a.name) { mutableStateOf(a.name) }
     GlassCard(Modifier.fillMaxWidth()) {
         Text("Export", style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3410,7 +3766,7 @@ private fun ProjectsPanel(a: PcmAudio, projectTick: Int,
                           onChanged: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var name by remember(a.name) { mutableStateOf(a.name) }
+    var name by rememberSaveable(a.name) { mutableStateOf(a.name) }
     val projects = remember(projectTick) { listProjects(ctx) }
     GlassCard(Modifier.fillMaxWidth()) {
         Text("Progetti sul telefono", style = MaterialTheme.typography.titleMedium)
@@ -3468,10 +3824,13 @@ private fun StrumentiPanel(a: PcmAudio, selStart: Int, selEnd: Int,
                            onPreview: (String, (PcmAudio) -> PcmAudio) -> Unit,
                            onToast: (String) -> Unit) {
     val scope = rememberCoroutineScope()
-    var analysis by remember(a) { mutableStateOf<HarmonyAnalysis?>(null) }
-    var segments by remember(a) { mutableStateOf<List<ChordSegment>>(emptyList()) }
-    var analyzing by remember(a) { mutableStateOf(false) }
-    var error by remember(a) { mutableStateOf<String?>(null) }
+    // Analisi accordi in memoria cambiando sezione (v1.6.0),
+    // azzerata se cambia l'audio.
+    remember(a) { StrumentiSession.bind(a) }
+    var analysis by StrumentiSession.analysisState
+    var segments by StrumentiSession.segmentsState
+    var analyzing by StrumentiSession.analyzingState
+    var error by StrumentiSession.errorState
     var style by rememberSaveable { mutableIntStateOf(0) }
     var bpm by rememberSaveable { mutableFloatStateOf(100f) }
     var bassGain by rememberSaveable { mutableFloatStateOf(55f) }
@@ -3482,7 +3841,7 @@ private fun StrumentiPanel(a: PcmAudio, selStart: Int, selEnd: Int,
     var pianoOn by rememberSaveable { mutableStateOf(true) }
     var stringsOn by rememberSaveable { mutableStateOf(true) }
     var transpose by rememberSaveable { mutableIntStateOf(0) }
-    var editIndex by remember(a) { mutableIntStateOf(-1) }
+    var editIndex by StrumentiSession.editIndexState
     val hasSel = selEnd > selStart
 
     fun settings() = AccompSettings(

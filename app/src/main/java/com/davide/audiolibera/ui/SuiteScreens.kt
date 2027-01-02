@@ -330,7 +330,20 @@ private fun InfoCard() {
     SuiteCard {
         Text("Info, limiti e licenze", style = MaterialTheme.typography.titleLarge)
         Text(
-            "• AudioLibera v1.5.2: corretta la schermata iniziale " +
+            "• AudioLibera v1.6.1: interfaccia ibrida approvata " +
+                "da Davide (la card \"Cosa vuoi fare?\" di v1.6.0 " +
+                "occupava troppo e la waveform non si vedeva): in " +
+                "Editor barra sottile sezione/stato con pulsante " +
+                "Sezioni collassabile e waveform massima subito " +
+                "sotto, transport sempre visibile; nelle altre " +
+                "sezioni stato in una riga e chip piccoli scorrevoli. " +
+                "Annulla/Ripristina sotto l'onda, funzioni invariate. " +
+                "v1.6.0: sezioni Editor, Strumenti, Allinea base e " +
+                "voce, Progetti ed Export, una alla volta, stato " +
+                "conservato cambiando sezione. " +
+                "v1.5.3: pannello rapido con pressione lunga " +
+                "sull'ingranaggio. v1.5.2: corretta la schermata " +
+                "iniziale " +
                 "SuiteMotion che poteva restare spostata a destra. " +
                 "v1.5.1: nuova icona suite approvata. " +
                 "v1.5.0: animazioni interfaccia SuiteMotion " +

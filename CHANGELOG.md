@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.6.1] - 2027-01-02
+
+- Interfaccia ibrida approvata da Davide (la card "Cosa vuoi fare?"
+  di v1.6.0 occupava troppo schermo e la waveform non si vedeva):
+  in Editor barra sottile sezione/stato con pulsante "Sezioni"
+  collassabile e waveform massima subito sotto, transport sempre
+  visibile sopra la navbar; nelle altre sezioni stato in una riga
+  scorribile e chip piccoli scorrevoli. Header una riga, etichette
+  intere, Annulla/Ripristina sotto l'onda, nessuna funzione rimossa.
+
+
+## [1.6.0] - 2027-01-02
+
+- Interfaccia "Cosa vuoi fare?" (piano UI suite): stato in testa
+  sempre visibile e una sezione alla volta — Editor (prima
+  schermata, con Consigli/Modifica/Effetti/Silenzi/Analisi/
+  Cronologia), Strumenti, Allinea base e voce, Progetti, Export.
+  Nessuna funzione rimossa; stato e campi conservati cambiando
+  sezione; etichette intere, insets navbar, ingranaggio in header.
+
+
 ## [1.5.3] - 2026-12-31
 
 - Pannello rapido: pressione lunga sull'ingranaggio in intestazione

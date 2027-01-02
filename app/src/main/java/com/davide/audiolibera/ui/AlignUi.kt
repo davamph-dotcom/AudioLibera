@@ -238,8 +238,8 @@ fun AlignPanel(current: PcmAudio, originLabel: String?,
     var history by remember { mutableStateOf(listOf(AlignState())) }
     var histIndex by remember { mutableIntStateOf(0) }
     var rendered by remember { mutableStateOf<Pair<PcmAudio, Double>?>(null) }
-    var format by remember { mutableStateOf("WAV") }
-    var loopPreview by remember { mutableStateOf(true) }
+    var format by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("WAV") }
+    var loopPreview by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
     val player = PlaybackHub.player // v1.2.5: stessa notifica media
     var playing by remember { mutableStateOf(false) }
     var restored by remember { mutableStateOf(false) }
